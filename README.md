@@ -1,1 +1,49 @@
-# finalproject_youth
+# 청년 몽땅 정보통 AI 비서 프로젝트
+
+서울시 「청년 몽땅 정보통」(youth.seoul.go.kr)의 공개 화면과 데이터를 로컬로 옮겨, 그 위에 대화형 AI 비서를 붙이는 시연 프로젝트.
+출처: 청년 몽땅 정보통(youth.seoul.go.kr). 교육용 시연 목적이며 외부에 공개 배포하지 않는다.
+
+## 폴더 구조
+
+자세한 역할과 앞으로 추가할 폴더는 [ARCHITECTURE.md](ARCHITECTURE.md) 참고.
+
+```
+app/          FastAPI 서버 (main.py, routes/)
+frontend/ai/  ★ 청년몽땅 AI 채팅 화면 (직접 수정하는 곳)  → /ai/
+crawler/      데이터 수집·화면 복제 스크립트 + templates/
+data/         수집 데이터          (git 제외, 팀원에게 따로 받기)
+site/         원본 사이트 복제본    (git 제외, build_site.py 로 생성) → /
+```
+
+## 실행
+
+```bash
+python3 -m venv --prompt youth .venv       # 처음 한 번 (켜면 (youth) 표시)
+source .venv/bin/activate                  # 가상환경 켜기
+pip install -r requirements.txt            # 패키지 설치
+# 받은 data/ 폴더를 프로젝트 루트에 넣고
+.venv/bin/python crawler/mirror.py         # 원본 CSS·이미지 → site/resource/ (처음 한 번)
+.venv/bin/python crawler/build_site.py     # data/ + templates → site/
+.venv/bin/uvicorn app.main:app --port 8000 --reload   # http://localhost:8000 , 채팅: /ai/
+```
+
+`cp .env.example .env` 후 `OPENAI_API_KEY`, `OPENAI_MODEL`을 채운다.
+데이터를 새로 모을 때만: `.venv/bin/python crawler/crawl.py` (약 1시간, 중단 후 재실행 시 이어받기)
+
+## 데이터 (`data/`)
+
+| 파일 | 원본 메뉴 | 비고 |
+|---|---|---|
+| seoul_policy / gu_policy | 서울시 정책 / 자치구 정책 | 사업개요·신청자격·신청방법 항목별 |
+| central_policy | 중앙정부 정책 | 같은 항목 구조 (타지역 정책은 서울 기준이라 제외) |
+| support_info | 청년지원정보 (최신 1000건) | 분류, 신청기간, 대상, 담당기관, 모집현황, 본문 |
+| notice / research / space | 공지사항 / 청년 연구자료 / 청년공간 | |
+| content_pages.json | 사용설명, 고민타파, 청년기본법, 조례 등 | 고정 안내 페이지 |
+| evidence_ai_page.html | 현재 '청년몽땅 AI' 화면 원본 | 문제 정의 근거 |
+
+각 데이터는 `.jsonl`(1줄 1건, 본문 HTML 포함)과 `.csv`(엑셀용)로 저장된다.
+
+## 원본 복제 화면 (`site/`)
+- `crawler/templates/`의 원본 HTML에서 목록 항목·상세 표·페이지 번호만 수집 데이터로 바꿔 끼운다.
+- 상세를 아직 수집하지 못한 항목은 원본 사이트로 연결된다.
+- 퀵메뉴 '청년몽땅 AI'는 `/ai/` 채팅 화면으로 연결된다.

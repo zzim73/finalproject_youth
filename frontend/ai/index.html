@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>청년몽땅 AI</title>
+<link rel="icon" href="assets/favicon.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;500;700&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.6.0/font/bootstrap-icons.css">
+<link rel="stylesheet" href="assets/style_main.css">
+<link rel="stylesheet" href="chat.css">
+</head>
+<body>
+<div class="im-wrap">
+  <!-- 왼쪽: 원본 사이드바 그대로, 내용만 대화 기록으로 -->
+  <div class="im-lnb-wrap">
+    <h1 class="title-h1 align-center">
+      <a href="index.html"><img src="assets/main-title.png" alt="청년몽땅 AI"></a>
+    </h1>
+    <button type="button" class="btn-new-chat" id="newChat"><i class="bi bi-plus-lg"></i> 새 대화 시작</button>
+    <div class="lnb-flex">
+      <div class="im-lnb side-panel">
+        <div class="side-tabs" role="tablist">
+          <button type="button" role="tab" class="side-tab on" data-tab="chats" aria-selected="true"><i class="bi bi-chat-dots"></i> 대화 목록</button>
+          <button type="button" role="tab" class="side-tab" data-tab="docs" aria-selected="false"><i class="bi bi-file-earmark-text"></i> 제작 문서</button>
+        </div>
+        <ul class="im-lnb-list" id="histChats"></ul>
+        <ul class="im-lnb-list" id="histDocs" hidden><li class="hist-empty">아직 만든 문서가 없어요.<br>대화 중 필요한 서류가 있으면 여기에 모여요.</li></ul>
+      </div>
+    </div>
+    <a href="/index.html" class="btn_back2site">사이트 돌아가기</a>
+  </div>
+
+  <!-- 오른쪽: 채팅 -->
+  <div class="im-contents chat-contents">
+    <div class="chat-box">
+      <div class="chat-log" id="log" aria-live="polite">
+        <div class="chat-empty" id="empty">
+          <div class="im-ai-gif"><img src="assets/ai.gif" alt="청년몽땅 AI 캐릭터"></div>
+          <p class="im-ai-greeting">안녕하세요! <span class="point-green">청년</span>님</p>
+          <p class="im-ai-saytext" id="typing"></p>
+          <ul class="suggest">
+            <li><button type="button">자취 시작했는데 월세 지원 받을 수 있어?</button></li>
+            <li><button type="button">지금 신청할 수 있는 일자리 지원 알려줘</button></li>
+            <li><button type="button">청년수당 신청 자격이 어떻게 돼?</button></li>
+            <li><button type="button">취준생인데 받을 수 있는 지원금 있어?</button></li>
+          </ul>
+        </div>
+      </div>
+      <form class="chat-input" id="form">
+        <label for="q" class="hide">질문 입력</label>
+        <textarea id="q" rows="1" placeholder="나이, 사는 구, 지금 상황을 같이 알려주면 더 정확하게 찾아드려요." maxlength="1000"></textarea>
+        <button type="submit" id="send" aria-label="보내기"><i class="bi bi-arrow-up"></i></button>
+      </form>
+      <p class="chat-notice">AI 답변은 실제와 다를 수 있어요. 신청 전에 정책 상세 페이지에서 꼭 확인해 주세요.</p>
+    </div>
+  </div>
+</div>
+<script src="chat.js"></script>
+</body>
+</html>
