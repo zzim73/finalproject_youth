@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>데이터 검토</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #fff; --line: #e6e8ec; --text: #1d2129; --sub: #6b7280; --faint: #9aa1ab;
+    --accent: #2f6bff; --accent-soft: #eaf0ff;
+    --keep: #1f9d55; --keep-soft: #e7f6ee; --mask: #b7791f; --mask-soft: #fdf3e1;
+    --drop: #d64545; --drop-soft: #fdecec; --edit: #6b46c1; --edit-soft: #f1ecfb;
+    --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Malgun Gothic", sans-serif;
+         color: var(--text); background: var(--bg); }
+  button { font: inherit; cursor: pointer; }
+  .app { display: grid; grid-template-columns: 260px 1fr; height: 100vh; }
+
+  /* 사이드바 */
+  aside { background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; padding: 20px 12px; }
+  aside h1 { font-size: 16px; margin: 0 8px 4px; }
+  aside .hint { font-size: 12px; color: var(--sub); margin: 0 8px 18px; }
+  .group { font-size: 11px; font-weight: 600; color: var(--faint); letter-spacing: .04em; margin: 16px 8px 6px; }
+  .src { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: none; text-align: left;
+         padding: 8px 10px; border-radius: 8px; color: var(--text); }
+  .src:hover { background: var(--bg); }
+  .src.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .src .label { flex: 1; min-width: 0; }
+  .src .label small { display: block; font-size: 11px; color: var(--faint); font-weight: 400; }
+  .dot { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; font-size: 11px; display: inline-flex;
+         align-items: center; justify-content: center; background: var(--mask-soft); color: var(--mask); font-weight: 600; }
+
+  /* 본문 */
+  main { overflow-y: auto; padding: 28px 32px 60px; }
+  .head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+  .head h2 { margin: 0; font-size: 22px; }
+  .head p { margin: 4px 0 0; color: var(--sub); font-size: 13px; }
+  .primary { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 9px 16px; font-weight: 600; white-space: nowrap; }
+  .primary:disabled { opacity: .6; cursor: default; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 20px; }
+  .stat { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
+  .stat b { display: block; font-size: 22px; }
+  .stat span { color: var(--sub); font-size: 12px; }
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
+  .tab { border: 0; background: none; padding: 10px 14px; color: var(--sub); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+  .tab.on { color: var(--text); border-bottom-color: var(--text); font-weight: 600; }
+
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-size: 12px; font-weight: 600; color: var(--sub); background: #fafbfc; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  td { padding: 10px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tr:last-child td { border-bottom: 0; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+  .muted { color: var(--sub); }
+  .bar { width: 90px; height: 6px; background: var(--bg); border-radius: 3px; overflow: hidden; display: inline-block; vertical-align: middle; margin-right: 8px; }
+  .bar i { display: block; height: 100%; background: var(--accent); }
+  .bar i.warn { background: var(--drop); }
+  .pill { display: inline-block; font-size: 11.5px; padding: 2px 8px; border-radius: 999px; background: var(--drop-soft); color: var(--drop); margin: 1px 2px 1px 0; }
+  .dist { color: var(--sub); font-size: 12.5px; max-width: 460px; }
+
+  .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
+  .search { flex: 1; min-width: 220px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; font: inherit; background: var(--panel); }
+  .seg { display: inline-flex; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
+  .seg button { border: 0; background: none; padding: 6px 12px; border-radius: 6px; color: var(--sub); }
+  .seg button.on { background: var(--text); color: #fff; }
+  select { border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; font: inherit; background: var(--panel); }
+  .rows tr { cursor: pointer; }
+  .rows tr:hover td { background: #fafbff; }
+  .rows tr.sel td { background: var(--accent-soft); }
+  .title-cell { max-width: 420px; font-weight: 500; }
+  .title-cell small { display: block; color: var(--faint); font-weight: 400; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chip { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 6px; background: var(--mask-soft); color: var(--mask); margin: 1px 4px 1px 0; }
+  .status { font-size: 12px; font-weight: 600; padding: 2px 10px; border-radius: 999px; white-space: nowrap; }
+  .s-keep { background: var(--keep-soft); color: var(--keep); } .s-mask { background: var(--mask-soft); color: var(--mask); }
+  .s-drop { background: var(--drop-soft); color: var(--drop); } .s-edit { background: var(--edit-soft); color: var(--edit); }
+  .s-none { color: var(--faint); font-weight: 400; }
+  .scroll { overflow-x: auto; }
+  .grid td, .grid th { white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis; font-size: 13px; padding: 8px 12px; }
+  .grid .title-cell { max-width: 360px; }
+  .grid .stick { position: sticky; left: 0; background: var(--panel); z-index: 1; border-right: 1px solid var(--line); }
+  .grid th.stick { background: #fafbfc; }
+  .kind { font-family: -apple-system, sans-serif; font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 4px; margin-left: 4px; vertical-align: 1px; }
+  .k-code { background: var(--mask-soft); color: var(--mask); } .k-date { background: var(--keep-soft); color: var(--keep); }
+  .k-num { background: var(--accent-soft); color: var(--accent); } .k-str { background: var(--bg); color: var(--sub); }
+  .grid th small.lbl { display: block; font-weight: 400; color: var(--text); font-size: 12px; margin-top: 2px; }
+  .lbl-inline { color: var(--text); font-weight: 500; margin-left: 4px; }
+  .null { color: var(--line); }
+  .pager { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; color: var(--sub); font-size: 13px; border-top: 1px solid var(--line); }
+  .pager button { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 4px 10px; }
+  .pager button:disabled { opacity: .4; cursor: default; }
+  .empty { padding: 40px; text-align: center; color: var(--sub); }
+
+  /* 오른쪽 상세 */
+  .drawer { position: fixed; top: 0; right: 0; width: min(560px, 92vw); height: 100vh; background: var(--panel);
+            border-left: 1px solid var(--line); box-shadow: -12px 0 30px rgba(0,0,0,.06); transform: translateX(100%);
+            transition: transform .18s ease; display: flex; flex-direction: column; z-index: 10; }
+  .drawer.open { transform: none; }
+  .drawer header { padding: 18px 20px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 12px; }
+  .drawer header h3 { margin: 0; font-size: 16px; }
+  .drawer header .x { border: 0; background: none; font-size: 20px; color: var(--sub); line-height: 1; }
+  .actions { display: flex; gap: 8px; padding: 12px 20px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .act { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 7px 12px; font-weight: 600; }
+  .act.keep.on { background: var(--keep-soft); color: var(--keep); border-color: var(--keep); }
+  .act.mask.on { background: var(--mask-soft); color: var(--mask); border-color: var(--mask); }
+  .act.drop.on { background: var(--drop-soft); color: var(--drop); border-color: var(--drop); }
+  .act.reset { color: var(--sub); font-weight: 400; margin-left: auto; }
+  .fields { overflow-y: auto; padding: 8px 20px 24px; flex: 1; }
+  .field { padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .field .k { display: flex; justify-content: space-between; font-size: 12px; color: var(--sub); margin-bottom: 3px; }
+  .field .k button { border: 0; background: none; color: var(--accent); font-size: 12px; padding: 0; }
+  .field .v { white-space: pre-wrap; word-break: break-word; }
+  .field.edited .v { color: var(--edit); }
+  .field textarea { width: 100%; min-height: 70px; border: 1px solid var(--accent); border-radius: 6px; padding: 8px; font: inherit; }
+  .field .orig { font-size: 12px; color: var(--faint); text-decoration: line-through; margin-top: 2px; white-space: pre-wrap; }
+  mark { background: #ffe8a3; border-radius: 3px; padding: 0 2px; }
+  .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: var(--text); color: #fff;
+           padding: 10px 18px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 20; }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <h1>데이터 검토</h1>
+    <p class="hint">행마다 유지·가리기·제외를 고르면 <span class="mono">decisions.json</span>에 저장돼요</p>
+    <div id="nav"></div>
+  </aside>
+  <main id="main"><div class="empty">왼쪽에서 출처를 골라 주세요</div></main>
+</div>
+
+<div class="drawer" id="drawer">
+  <header><div><h3 id="d-title"></h3><div class="muted mono" id="d-key" style="font-size:12px"></div></div><button class="x" onclick="closeDrawer()">×</button></header>
+  <div class="actions" id="d-actions"></div>
+  <div class="fields" id="d-fields"></div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const LABELS = {
+  youthcenter_policy: ["온통청년 정책", "API · 정책 전체"], public_recruit: ["공공기관 채용", "API · 일자리·인턴"],
+  lh_notice: ["LH 공고문", "API · 주거"], work24_training: ["내일배움카드 훈련과정", "API · 부트캠프·직업훈련"],
+  seoul_culture: ["서울 문화행사", "API · 문화/예술"], kstartup: ["K-Startup", "API · 창업"],
+  crawl_central_policy: ["중앙부처 정책", "크롤링"], crawl_seoul_policy: ["서울시 정책", "크롤링"], crawl_gu_policy: ["자치구 정책", "크롤링"],
+  crawl_support_info: ["청년지원정보", "크롤링 · 센터 게시글"], crawl_notice: ["공지사항", "크롤링"], crawl_space: ["청년공간", "크롤링"],
+  crawl_research: ["연구자료", "크롤링"],
+};
+const TITLE_COLS = ["plcyNm", "제목", "recrutPbancTtl", "PAN_NM", "title", "TITLE"];
+const SUB_COLS = ["sprvsnInstCdNm", "담당기관", "instNm", "CNP_CD_NM", "subTitle", "GUNAME", "분류", "등록일"];
+const STATUS = { keep: ["유지", "s-keep"], mask: ["가리기", "s-mask"], drop: ["제외", "s-drop"], edit: ["수정", "s-edit"] };
+
+let sources = [], cur = null, tab = "rows", page = 1, q = "", onlyFlag = false, status = "", contactRe = null, rowsCache = [], selKey = null;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const label = (n) => LABELS[n] || [n, ""];
+const api = async (url, opt) => { const r = await fetch(url, opt); if (!r.ok) throw new Error((await r.json()).detail || r.status); return r.json(); };
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 1800); }
+function statusOf(d) { if (!d) return null; return d.action || (d.edits ? "edit" : null); }
+function statusPill(d) { const s = statusOf(d); return s ? `<span class="status ${STATUS[s][1]}">${STATUS[s][0]}${d.action && d.edits ? " · 수정" : ""}</span>` : `<span class="status s-none">미검토</span>`; }
+const KIND_TIP = { ID: "식별 번호 — 숫자지만 계산하지 않아요", "코드": "앞자리 0이 붙은 번호표 — 코드표로 풀어야 뜻을 알 수 있어요", "코드 목록": "코드 여러 개가 쉼표로 묶여 있어요",
+  date: "날짜 (YYYYMMDD 등)", datetime: "날짜+시각", "기간": "시작일 ~ 종료일 글자", bool: "Y/N", int: "정수", float: "소수",
+  url: "링크", str: "짧은 글자", text: "긴 글", "빈 칸": "값이 하나도 없어요" };
+const kindTag = (k) => k ? `<span class="kind k-${k === "코드" || k === "코드 목록" || k === "ID" ? "code" : k === "date" || k === "datetime" || k === "기간" ? "date" : k === "int" || k === "float" || k === "bool" ? "num" : "str"}" title="${esc(KIND_TIP[k] || "")}">${esc(k)}</span>` : "";
+const colHead = (c) => `<span><span class="mono">${esc(c)}</span> ${kindTag(detail.kinds[c])}${detail.labels[c] ? ` <span class="lbl-inline">${esc(detail.labels[c])}</span>` : ""}</span>`;
+function highlight(text) { const e = esc(text); return contactRe ? e.replace(contactRe, (m) => `<mark>${m}</mark>`) : e; }
+
+async function loadSources() {
+  sources = await api("/api/sources");
+  const groups = { API: sources.filter((s) => !s.name.startsWith("crawl_")), 크롤링: sources.filter((s) => s.name.startsWith("crawl_")) };
+  $("nav").innerHTML = Object.entries(groups).map(([g, list]) => `<div class="group">${g}</div>` + list.map((s) => `
+    <button class="src ${cur === s.name ? "on" : ""}" onclick="openSource('${s.name}')">
+      <span class="label">${esc(label(s.name)[0])}<small>${s.rows.toLocaleString()}건${s.reviewed ? ` · 검토 ${s.reviewed}` : ""}</small></span>
+      ${s.flagged ? `<span class="dot" title="연락처가 들어 있는 행">${s.flagged}</span>` : ""}
+    </button>`).join("")).join("");
+}
+
+async function openSource(name) {
+  cur = name; page = 1; q = ""; status = ""; onlyFlag = false;
+  closeDrawer(); await loadSources(); render();
+}
+
+function render() {
+  const s = sources.find((x) => x.name === cur);
+  $("main").innerHTML = `
+    <div class="head">
+      <div><h2>${esc(label(cur)[0])}</h2><p>${esc(label(cur)[1])} · <span class="mono">${esc(cur)}</span></p></div>
+      <button class="primary" id="apply" onclick="applyAll()">검토 결과 반영하기</button>
+    </div>
+    <div class="stats">
+      <div class="stat"><b>${s.rows.toLocaleString()}</b><span>전체 행</span></div>
+      <div class="stat"><b>${s.cols}</b><span>칸</span></div>
+      <div class="stat"><b>${s.flagged.toLocaleString()}</b><span>개인 연락처 포함 행</span></div>
+      <div class="stat"><b id="st-reviewed">${s.reviewed.toLocaleString()}</b><span>검토한 행</span></div>
+    </div>
+    <div class="tabs">
+      <button class="tab ${tab === "rows" ? "on" : ""}" onclick="setTab('rows')">전체 데이터</button>
+      <button class="tab ${tab === "cols" ? "on" : ""}" onclick="setTab('cols')">칸 요약</button>
+    </div>
+    <div id="body"></div>`;
+  tab === "rows" ? renderRows() : renderCols();
+}
+function setTab(t) { tab = t; render(); }
+
+async function renderCols() {
+  $("body").innerHTML = `<div class="empty">불러오는 중…</div>`;
+  const cols = await api(`/api/sources/${cur}/columns`);
+  $("body").innerHTML = `<div class="card"><table>
+    <tr><th>칸</th><th>비어 있음</th><th>고유값</th><th>분포 · 자주 나오는 값</th><th>이상 신호</th></tr>
+    ${cols.map((c) => { const p = parseInt(c.missing); return `<tr>
+      <td class="mono">${esc(c.col)}</td>
+      <td style="white-space:nowrap"><span class="bar"><i class="${p > 50 ? "warn" : ""}" style="width:${p}%"></i></span>${esc(c.missing)}</td>
+      <td>${c.unique.toLocaleString()}</td>
+      <td class="dist">${esc(c.dist)}</td>
+      <td>${c.flags ? c.flags.split(", ").map((f) => `<span class="pill">${esc(f)}</span>`).join("") : ""}</td></tr>`; }).join("")}
+  </table></div>`;
+}
+
+async function renderRows() {
+  if (!$("rows-wrap")) {
+    $("body").innerHTML = `
+      <div class="toolbar">
+        <input class="search" id="q" placeholder="제목·기관·번호로 검색" value="${esc(q)}">
+        <div class="seg"><button id="f-all" onclick="setFlag(false)">전체</button><button id="f-flag" onclick="setFlag(true)">연락처 포함</button></div>
+        <select id="st" onchange="status=this.value;page=1;renderRows()">
+          <option value="">검토 상태: 전체</option><option value="none">미검토</option><option value="keep">유지</option>
+          <option value="mask">가리기</option><option value="drop">제외</option><option value="edit">수정만</option>
+        </select>
+      </div>
+      <div class="card" id="rows-wrap"></div>`;
+    let h; $("q").oninput = (e) => { clearTimeout(h); h = setTimeout(() => { q = e.target.value; page = 1; renderRows(); }, 250); };
+  }
+  $("f-all").classList.toggle("on", !onlyFlag); $("f-flag").classList.toggle("on", onlyFlag); $("st").value = status;
+  const size = 50;
+  const data = await api(`/api/sources/${cur}/rows?` + new URLSearchParams({ q, flagged: onlyFlag, status, page, size }));
+  contactRe = new RegExp(data.contact, "g"); rowsCache = data.rows;
+  const tcol = TITLE_COLS.find((c) => data.columns.includes(c)) || data.columns[0];
+  const cols = [tcol, ...data.columns.filter((c) => c !== tcol)];  // 제목 칸을 맨 앞에, 나머지 칸은 전부
+  const pages = Math.max(1, Math.ceil(data.total / size));
+  $("rows-wrap").innerHTML = data.rows.length ? `<div class="scroll"><table class="rows grid">
+      <tr><th class="stick">상태</th>${cols.map((c) => `<th><span class="mono">${esc(c)}</span> ${kindTag(data.kinds[c])}${data.labels[c] ? `<small class="lbl">${esc(data.labels[c])}</small>` : ""}</th>`).join("")}</tr>
+      ${data.rows.map((r) => `<tr class="${r.key === selKey ? "sel" : ""}" data-k="${esc(r.key)}" onclick="openRow(this.dataset.k)">
+        <td class="stick">${statusPill(r.decision)}</td>
+        ${cols.map((c) => `<td class="${c === tcol ? "title-cell" : ""}" title="${esc(r.values[c] ?? "")}">${r.values[c] == null ? '<span class="null">—</span>' : highlight(r.values[c])}</td>`).join("")}</tr>`).join("")}
+    </table></div>
+    <div class="pager"><span>${data.total.toLocaleString()}건 중 ${(page - 1) * size + 1}–${Math.min(page * size, data.total)}</span>
+      <span><button ${page <= 1 ? "disabled" : ""} onclick="page--;renderRows()">이전</button> ${page} / ${pages}
+      <button ${page >= pages ? "disabled" : ""} onclick="page++;renderRows()">다음</button></span></div>`
+    : `<div class="empty">조건에 맞는 행이 없어요</div>`;
+}
+function setFlag(v) { onlyFlag = v; page = 1; renderRows(); }
+
+let detail = null, editing = null;
+async function openRow(k) {
+  selKey = k; editing = null;
+  detail = await api(`/api/sources/${cur}/row?` + new URLSearchParams({ key: selKey }));
+  contactRe = new RegExp(detail.contact, "g");
+  renderDrawer(); $("drawer").classList.add("open");
+  document.querySelectorAll(".rows tr[data-k]").forEach((tr) => tr.classList.toggle("sel", tr.dataset.k === k));
+}
+function closeDrawer() { $("drawer").classList.remove("open"); selKey = null; }
+
+function renderDrawer() {
+  const d = detail.decision || {}, edits = d.edits || {}, v = detail.values;
+  const tcol = TITLE_COLS.find((c) => c in v);
+  $("d-title").textContent = (tcol && v[tcol]) || "행 상세";
+  $("d-key").textContent = detail.key;
+  $("d-actions").innerHTML = `
+    <button class="act keep ${d.action === "keep" ? "on" : ""}" onclick="decide('keep')">유지</button>
+    <button class="act mask ${d.action === "mask" ? "on" : ""}" onclick="decide('mask')" title="이 행의 휴대폰·이메일만 가려요">연락처 가리기</button>
+    <button class="act drop ${d.action === "drop" ? "on" : ""}" onclick="decide('drop')" title="이 행을 정제 데이터에서 빼요">제외</button>
+    <button class="act reset" onclick="decide(null, {})">결정 취소</button>`;
+  $("d-fields").innerHTML = Object.entries(v).filter(([, val]) => val !== null && String(val).trim() !== "").map(([c, val]) => {
+    const isEd = c in edits;
+    if (editing === c) return `<div class="field"><div class="k">${colHead(c)}
+        <span><button data-c="${esc(c)}" onclick="saveEdit(this.dataset.c)">저장</button> · <button onclick="editing=null;renderDrawer()">취소</button></span></div>
+        <textarea id="ed">${esc(isEd ? edits[c] : val)}</textarea></div>`;
+    return `<div class="field ${isEd ? "edited" : ""}"><div class="k">${colHead(c)}
+        <span>${isEd ? `<button data-c="${esc(c)}" onclick="undoEdit(this.dataset.c)">원래대로</button> · ` : ""}<button data-c="${esc(c)}" onclick="editing=this.dataset.c;renderDrawer()">고치기</button></span></div>
+        <div class="v">${highlight(isEd ? edits[c] : val)}</div>${isEd ? `<div class="orig">${esc(val)}</div>` : ""}</div>`;
+  }).join("");
+}
+
+async function save(action, edits) {
+  const res = await api(`/api/sources/${cur}/decision`, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key: detail.key, action, edits: Object.keys(edits).length ? edits : null }) });
+  detail.decision = res.decision; renderDrawer();
+  const r = rowsCache.find((x) => x.key === detail.key); if (r) r.decision = res.decision;
+  await loadSources(); renderRows(); toast("decisions.json에 저장했어요");
+  $("st-reviewed").textContent = sources.find((x) => x.name === cur).reviewed.toLocaleString();
+}
+function decide(action, edits) { const d = detail.decision || {}; save(action, edits ?? d.edits ?? {}); }
+function saveEdit(c) { const d = detail.decision || {}; editing = null; save(d.action || null, { ...(d.edits || {}), [c]: $("ed").value }); }
+function undoEdit(c) { const d = detail.decision || {}; const e = { ...(d.edits || {}) }; delete e[c]; save(d.action || null, e); }
+
+async function applyAll() {
+  const b = $("apply"); b.disabled = true; b.textContent = "반영 중… (20초쯤)";
+  try { await api("/api/apply", { method: "POST" }); toast("정제 데이터·DuckDB·리포트에 반영했어요"); }
+  catch (e) { toast("반영 실패: " + e.message); }
+  b.disabled = false; b.textContent = "검토 결과 반영하기";
+}
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });
+loadSources().then(() => openSource("crawl_support_info"));
+</script>
+</body>
+</html>

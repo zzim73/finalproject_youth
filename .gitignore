@@ -8,3 +8,7 @@ site/
 
 # 개인 기록
 Decide.md
+
+# 개인 환경 파일
+.DS_Store
+.claude/
