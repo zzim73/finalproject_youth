@@ -156,7 +156,7 @@ const STATUS = { keep: ["유지", "s-keep"], mask: ["가리기", "s-mask"], drop
 let sources = [], cur = null, tab = "rows", page = 1, q = "", onlyFlag = false, status = "", sort = "", desc = false, contactRe = null, rowsCache = [], selKey = null;
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const label = (n) => n.startsWith("prep_") ? [(LABELS[n.slice(5)] || [n.slice(5)])[0], "1차 전처리 결과 · 보기 전용"] : LABELS[n] || [n, ""];
+const label = (n) => n.startsWith("prep_") ? [(LABELS[n.slice(5)] || [n.slice(5)])[0], "1차 전처리 결과 · 유지·가리기·제외는 원본에 저장, 칸 고치기는 원본에서"] : LABELS[n] || [n, ""];
 const api = async (url, opt) => { const r = await fetch(url, opt); if (!r.ok) throw new Error((await r.json()).detail || r.status); return r.json(); };
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 1800); }
 function statusOf(d) { if (!d) return null; return d.action || (d.edits ? "edit" : null); }
@@ -284,14 +284,16 @@ function renderDrawer() {
         <span><button data-c="${esc(c)}" onclick="saveEdit(this.dataset.c)">저장</button> · <button onclick="editing=null;renderDrawer()">취소</button></span></div>
         <textarea id="ed">${esc(isEd ? edits[c] : val)}</textarea></div>`;
     return `<div class="field ${isEd ? "edited" : ""}"><div class="k">${colHead(c)}
-        <span>${isEd ? `<button data-c="${esc(c)}" onclick="undoEdit(this.dataset.c)">원래대로</button> · ` : ""}<button data-c="${esc(c)}" onclick="editing=this.dataset.c;renderDrawer()">고치기</button></span></div>
+        ${cur.startsWith("prep_") ? "" : `<span>${isEd ? `<button data-c="${esc(c)}" onclick="undoEdit(this.dataset.c)">원래대로</button> · ` : ""}<button data-c="${esc(c)}" onclick="editing=this.dataset.c;renderDrawer()">고치기</button></span>`}</div>
         <div class="v">${val == null && !isEd ? "&nbsp;" : highlight(isEd ? edits[c] : val)}</div>${isEd ? `<div class="orig">${esc(val)}</div>` : ""}</div>`;
   }).join("");
 }
 
 async function save(action, edits) {
-  const res = await api(`/api/sources/${cur}/decision`, { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ key: detail.key, action, edits: Object.keys(edits).length ? edits : null }) });
+  let res;
+  try { res = await api(`/api/sources/${cur}/decision`, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key: detail.key, action, edits: Object.keys(edits).length ? edits : null }) }); }
+  catch (e) { toast("저장 못 했어요: " + e.message); return; }  // 실패를 조용히 넘기지 않게
   detail.decision = res.decision; renderDrawer();
   const r = rowsCache.find((x) => x.key === detail.key); if (r) r.decision = res.decision;
   await loadSources(); renderRows(); toast("decisions.json에 저장했어요");

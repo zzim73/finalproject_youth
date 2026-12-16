@@ -112,6 +112,11 @@ def decisions():
     return bc.load_decisions()
 
 
+def base(name):
+    """전처리 결과(prep_x)의 검토 결정은 원본 x 에 저장해요. 두 화면의 행 키가 같아요."""
+    return name.removeprefix("prep_")
+
+
 def save_decisions(d):
     bc.DECISIONS.parent.mkdir(parents=True, exist_ok=True)
     tmp = bc.DECISIONS.with_suffix(".tmp")
@@ -138,7 +143,7 @@ def index():
 def sources():
     dec = decisions()
     return [{"name": n, "rows": len(f["df"]), "cols": f["df"].shape[1] - 1, "flagged": int(f["flagged"].sum()),
-             "reviewed": len(dec.get(n, {}))} for n, f in frames().items()]
+             "reviewed": int(f["df"]["_key"].isin(dec.get(base(n), {})).sum())} for n, f in frames().items()]
 
 
 @app.get("/api/sources/{name}/columns")
@@ -154,7 +159,7 @@ def columns(name: str):
 
 @app.get("/api/sources/{name}/rows")
 def rows(name: str, q: str = "", flagged: bool = False, status: str = "", sort: str = "", desc: bool = False, page: int = 1, size: int = 30):
-    f, dec = get(name), decisions().get(name, {})
+    f, dec = get(name), decisions().get(base(name), {})
     keep = pd.Series(True, index=f["df"].index)
     if flagged:
         keep &= f["flagged"]
@@ -194,7 +199,7 @@ def row(name: str, key: str):
     if hit.empty:
         raise HTTPException(404, "없는 행")
     r = hit.iloc[0]
-    return {"key": key, "decision": decisions().get(name, {}).get(key),
+    return {"key": key, "decision": decisions().get(base(name), {}).get(key),
             "values": {c: jsonable(r[c]) for c in df.columns.drop("_key")}, "kinds": get(name)["kinds"], "labels": get(name)["labels"], "contact": CONTACT}
 
 
@@ -206,8 +211,7 @@ class Decision(BaseModel):
 
 @app.post("/api/sources/{name}/decision")
 def decide(name: str, d: Decision):
-    if name.startswith("prep_"):
-        raise HTTPException(400, "전처리 결과는 보기 전용이에요. 원본 출처에서 검토해 주세요")
+    name = base(name)  # 전처리 화면에서 눌러도 원본 결정으로 저장
     if d.action not in (None, "keep", "mask", "drop"):
         raise HTTPException(400, "action은 keep·mask·drop 중 하나")
     df = get(name)["df"]
