@@ -16,7 +16,8 @@ DECISIONS = ROOT / "data" / "review" / "decisions.json"
 EXTRACT = {
     "youthcenter_policy": lambda d: d["result"]["youthPolicyList"],
     "kstartup": lambda d: d["data"],
-    "lh_notice": lambda d: next(x["dsList"] for x in d if "dsList" in x),
+    "myhome_rent": lambda d: d["response"]["body"]["item"],
+    "myhome_sale": lambda d: d["response"]["body"]["item"],
     "work24_training": lambda d: d["srchList"],
     "public_recruit": lambda d: d["result"],
     "seoul_culture": lambda d: d["culturalEventInfo"]["row"],
@@ -26,7 +27,8 @@ EXTRACT = {
 KEY_COLS = {
     "youthcenter_policy": ["plcyNo"],
     "public_recruit": ["recrutPblntSn"],
-    "lh_notice": ["PAN_ID"],
+    "myhome_rent": ["pblancId", "houseSn", "brtcNm", "signguNm", "sumSuplyCo"],  # 전세임대·집주인임대는 같은 단지 번호로 지역·호수별 행이 나뉨
+    "myhome_sale": ["pblancId", "houseSn"],
     "work24_training": ["trprId", "trprDegr"],
     "seoul_culture": ["TITLE", "DATE", "PLACE"],
 }
@@ -71,7 +73,8 @@ def to_frame(name, rows):
 
 def load_all():
     """출처 이름 → 검토 전 표."""
-    sources = {p.name: lambda n=p.name: load_raw(n) for p in RAW.iterdir() if p.is_dir()}
+    # EXTRACT에 없는 raw 폴더(예: 교체된 lh_notice)는 원본만 남기고 읽지 않는다
+    sources = {p.name: lambda n=p.name: load_raw(n) for p in RAW.iterdir() if p.is_dir() and p.name in EXTRACT}
     for f in (ROOT / "data").glob("*.jsonl"):  # 크롤링 데이터
         sources[f"crawl_{f.stem}"] = lambda f=f: [json.loads(l) for l in f.open(encoding="utf-8")]
     return {name: to_frame(name, load()) for name, load in sorted(sources.items())}

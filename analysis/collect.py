@@ -19,7 +19,7 @@ DELAY = 0.5
 
 # 청년몽땅이 이미 제공하는 정보를 갱신할 수 있는 API만 둔다 (사기업 채용·부가 데이터 제외)
 #   정책(중앙·서울·자치구) → 온통청년 / 청년지원정보: 창업 → K-Startup, 일자리·인턴 → 공공기관 채용, 문화/예술 → 서울 문화행사
-#   주거 정책(매입·전세·통합공공임대)의 실제 모집공고 → LH 공고문 / 부트캠프·직업훈련 과정 → 내일배움카드 훈련과정
+#   주거 정책(매입·전세·통합공공임대)의 실제 모집공고 → 마이홈 공공주택 모집공고 (LH보다 주택만·보증금·주소가 있어 교체) / 부트캠프·직업훈련 과정 → 내일배움카드 훈련과정
 #   센터 게시글·공지·청년공간·연구자료는 API가 없어 크롤링으로 유지
 # 출처: (url, 고정 파라미터, 페이지 파라미터 만드는 함수, 확장자, 최대 페이지, 응답 헤더)
 SOURCES = {
@@ -35,10 +35,14 @@ SOURCES = {
         "https://apis.data.go.kr/1051000/recruitment/list",
         {"serviceKey": E.get("DATA_GO_KR_API_KEY"), "numOfRows": 100, "resultType": "json", "ongoingYn": "Y"},
         lambda p: {"pageNo": p}, "json", 20, None),
-    "lh_notice": (
-        "https://apis.data.go.kr/B552555/lhLeaseNoticeInfo1/lhLeaseNoticeInfo1",
-        {"serviceKey": E.get("DATA_GO_KR_API_KEY"), "PG_SZ": 100},
-        lambda p: {"PAGE": p}, "json", 10, None),
+    "myhome_rent": (  # 공공임대 모집공고 (행 = 공고×단지)
+        "https://apis.data.go.kr/1613000/HWSPR02/rsdtRcritNtcList",
+        {"serviceKey": E.get("DATA_GO_KR_API_KEY"), "numOfRows": 100},
+        lambda p: {"pageNo": p}, "json", 20, None),
+    "myhome_sale": (  # 공공분양 모집공고
+        "https://apis.data.go.kr/1613000/HWSPR02/ltRsdtRcritNtcList",
+        {"serviceKey": E.get("DATA_GO_KR_API_KEY"), "numOfRows": 100},
+        lambda p: {"pageNo": p}, "json", 20, None),
     "work24_training": (
         "https://www.work24.go.kr/cm/openApi/call/hr/callOpenApiSvcInfo310L01.do",
         {"authKey": E.get("WORK24_TRAINING_API_KEY"), "returnType": "JSON", "outType": 1, "pageSize": 100,
@@ -54,7 +58,8 @@ def is_empty(name, text):
     """다음 페이지가 없으면 True."""
     return len(text) < 300 or '"data":[]' in text or '"result":[]' in text \
         or '"youthPolicyList":[]' in text or '"row":[]' in text \
-        or '"dsList":[]' in text or '"srchList":[]' in text
+        or '"dsList":[]' in text or '"srchList":[]' in text \
+        or ('"response"' in text and '"item"' not in text)
 
 
 def fetch(name):

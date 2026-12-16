@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 import build_clean as bc
 import profile_report as pr
+import preprocess as pp
 
 app = FastAPI()
 UI = Path(__file__).with_name("review_ui.html")
@@ -63,15 +64,36 @@ LABELS = json.loads(Path(__file__).with_name("column_labels.json").read_text(enc
 
 def label_of(name, col):
     """칸 한글 설명. 크롤링 칸은 이미 한글이라 공통 칸·'목록.' 조각만 설명."""
+    name = name.removeprefix("prep_")
+    extra = {"check_needed": "확인 필요 (조건이 '기타'로만 있는 칸)", "상시": "상시 (먼 날짜·0·날짜 아닌 값)"}
+    if col in extra:
+        return extra[col]
+    for suf, word in (("_start", " 시작일"), ("_end", " 마감일")):
+        if col.endswith(suf):
+            return (label_of(name, col.removesuffix(suf)) or col.removesuffix(suf)) + word
     if name.startswith("crawl_"):
         common = LABELS["_크롤링 공통"]
         return common.get(col) or (common["목록."] if col.startswith("목록.") else "")
     return LABELS.get(name, {}).get(col, "")
 
 
+def prep_frames():
+    """1차 전처리 결과(data/prep). 목록 칸은 화면용 JSON 글자로."""
+    out = {}
+    for f in sorted(pp.PREP.glob("*.parquet")):
+        df = pd.read_parquet(f)
+        for c in df.select_dtypes("bool").columns:  # 칸 요약(profile_col)이 참/거짓 칸을 못 다뤄서 Y/N 글자로
+            df[c] = df[c].map({True: "Y", False: "N"})
+        for c in df.columns:
+            if df[c].map(lambda v: hasattr(v, "__len__") and not isinstance(v, str)).any():
+                df[c] = df[c].map(lambda v: json.dumps(list(v), ensure_ascii=False) if hasattr(v, "__len__") and not isinstance(v, str) else v)
+        out[f"prep_{f.stem}"] = df
+    return out
+
+
 def frames():
     if not _cache:
-        for name, df in bc.load_all().items():
+        for name, df in {**bc.load_all(), **prep_frames()}.items():
             text = df.drop(columns="_key").astype("string").fillna("")  # pandas 3은 astype(str)가 빈칸을 그대로 둠
             flagged = text.apply(lambda s: s.str.contains(CONTACT, regex=True, na=False)).any(axis=1)
             _cache[name] = {"df": df, "flagged": flagged, "kinds": {c: kind_of(df[c]) for c in df.columns.drop("_key")},
@@ -131,17 +153,20 @@ def columns(name: str):
 
 
 @app.get("/api/sources/{name}/rows")
-def rows(name: str, q: str = "", flagged: bool = False, status: str = "", page: int = 1, size: int = 30):
+def rows(name: str, q: str = "", flagged: bool = False, status: str = "", sort: str = "", page: int = 1, size: int = 30):
     f, dec = get(name), decisions().get(name, {})
     keep = pd.Series(True, index=f["df"].index)
     if flagged:
         keep &= f["flagged"]
     if q:
         keep &= f["search"].str.contains(q.lower(), regex=False)
+    acts = f["df"]["_key"].map(lambda k: (dec.get(k) or {}).get("action") or ("edit" if (dec.get(k) or {}).get("edits") else ""))
     if status:
-        acts = f["df"]["_key"].map(lambda k: (dec.get(k) or {}).get("action") or ("edit" if (dec.get(k) or {}).get("edits") else ""))
         keep &= acts == ("" if status == "none" else status)
     df = f["df"][keep]
+    if sort == "status":  # 미검토 → 유지 → 가리기 → 제외 → 수정만, 같은 상태 안에서는 원래 순서
+        rank = acts[keep].map({"": 0, "keep": 1, "mask": 2, "drop": 3, "edit": 4})
+        df = df.loc[rank.sort_values(kind="stable").index]
     part = df.iloc[(page - 1) * size: page * size]
     return {"total": len(df), "columns": list(df.columns.drop("_key")), "kinds": f["kinds"], "labels": f["labels"], "contact": CONTACT,
             "rows": [{"key": r["_key"], "decision": dec.get(r["_key"]),
@@ -169,6 +194,8 @@ class Decision(BaseModel):
 
 @app.post("/api/sources/{name}/decision")
 def decide(name: str, d: Decision):
+    if name.startswith("prep_"):
+        raise HTTPException(400, "전처리 결과는 보기 전용이에요. 원본 출처에서 검토해 주세요")
     if d.action not in (None, "keep", "mask", "drop"):
         raise HTTPException(400, "action은 keep·mask·drop 중 하나")
     df = get(name)["df"]
@@ -196,5 +223,7 @@ def decide(name: str, d: Decision):
 def apply():
     with _lock:
         bc.main()
+        pp.main()
         pr.main()
-    return {"ok": True, "sources": {n: len(pd.read_parquet(bc.CLEAN / f"{n}.parquet")) for n in frames()}}
+        _cache.clear()  # 전처리 결과를 다시 읽게
+    return {"ok": True, "sources": {n: len(pd.read_parquet(bc.CLEAN / f"{n}.parquet")) for n in frames() if not n.startswith("prep_")}}
