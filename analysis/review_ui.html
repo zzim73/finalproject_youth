@@ -114,6 +114,9 @@
   .field.edited .v { color: var(--edit); }
   .field textarea { width: 100%; min-height: 70px; border: 1px solid var(--accent); border-radius: 6px; padding: 8px; font: inherit; }
   .field .orig { font-size: 12px; color: var(--faint); text-decoration: line-through; margin-top: 2px; white-space: pre-wrap; }
+  th.sortable { cursor: pointer; user-select: none; }
+  th.sortable:hover { background: var(--line); }
+  .arrow { color: var(--accent); margin-left: 4px; font-size: 11px; }
   mark { background: #ffe8a3; border-radius: 3px; padding: 0 2px; }
   .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: var(--text); color: #fff;
            padding: 10px 18px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 20; }
@@ -150,7 +153,7 @@ const TITLE_COLS = ["plcyNm", "제목", "recrutPbancTtl", "PAN_NM", "title", "TI
 const SUB_COLS = ["sprvsnInstCdNm", "담당기관", "instNm", "CNP_CD_NM", "subTitle", "GUNAME", "분류", "등록일"];
 const STATUS = { keep: ["유지", "s-keep"], mask: ["가리기", "s-mask"], drop: ["제외", "s-drop"], edit: ["수정", "s-edit"] };
 
-let sources = [], cur = null, tab = "rows", page = 1, q = "", onlyFlag = false, status = "", sort = "", contactRe = null, rowsCache = [], selKey = null;
+let sources = [], cur = null, tab = "rows", page = 1, q = "", onlyFlag = false, status = "", sort = "", desc = false, contactRe = null, rowsCache = [], selKey = null;
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const label = (n) => n.startsWith("prep_") ? [(LABELS[n.slice(5)] || [n.slice(5)])[0], "1차 전처리 결과 · 보기 전용"] : LABELS[n] || [n, ""];
@@ -178,7 +181,7 @@ async function loadSources() {
 }
 
 async function openSource(name) {
-  cur = name; page = 1; q = ""; status = ""; sort = ""; onlyFlag = false;
+  cur = name; page = 1; q = ""; status = ""; sort = ""; desc = false; onlyFlag = false;
   closeDrawer(); await loadSources(); render();
 }
 
@@ -228,22 +231,19 @@ async function renderRows() {
           <option value="">검토 상태: 전체</option><option value="none">미검토</option><option value="keep">유지</option>
           <option value="mask">가리기</option><option value="drop">제외</option><option value="edit">수정만</option>
         </select>
-        <select id="sort" onchange="sort=this.value;page=1;renderRows()">
-          <option value="">정렬: 원래 순서</option><option value="status">정렬: 검토 상태별</option>
-        </select>
       </div>
       <div class="card" id="rows-wrap"></div>`;
     let h; $("q").oninput = (e) => { clearTimeout(h); h = setTimeout(() => { q = e.target.value; page = 1; renderRows(); }, 250); };
   }
-  $("f-all").classList.toggle("on", !onlyFlag); $("f-flag").classList.toggle("on", onlyFlag); $("st").value = status; $("sort").value = sort;
+  $("f-all").classList.toggle("on", !onlyFlag); $("f-flag").classList.toggle("on", onlyFlag); $("st").value = status;
   const size = 50;
-  const data = await api(`/api/sources/${cur}/rows?` + new URLSearchParams({ q, flagged: onlyFlag, status, sort, page, size }));
+  const data = await api(`/api/sources/${cur}/rows?` + new URLSearchParams({ q, flagged: onlyFlag, status, sort, desc, page, size }));
   contactRe = new RegExp(data.contact, "g"); rowsCache = data.rows;
   const tcol = TITLE_COLS.find((c) => data.columns.includes(c)) || data.columns[0];
   const cols = [tcol, ...data.columns.filter((c) => c !== tcol)];  // 제목 칸을 맨 앞에, 나머지 칸은 전부
   const pages = Math.max(1, Math.ceil(data.total / size));
   $("rows-wrap").innerHTML = data.rows.length ? `<div class="scroll"><table class="rows grid">
-      <tr><th class="stick">상태</th>${cols.map((c) => `<th><span class="mono">${esc(c)}</span> ${kindTag(data.kinds[c])}${data.labels[c] ? `<small class="lbl">${esc(data.labels[c])}</small>` : ""}</th>`).join("")}</tr>
+      <tr><th class="stick sortable" data-c="_status" onclick="sortBy(this.dataset.c)">상태${arrow("_status")}</th>${cols.map((c) => `<th class="sortable" data-c="${esc(c)}" onclick="sortBy(this.dataset.c)"><span class="mono">${esc(c)}</span>${arrow(c)} ${kindTag(data.kinds[c])}${data.labels[c] ? `<small class="lbl">${esc(data.labels[c])}</small>` : ""}</th>`).join("")}</tr>
       ${data.rows.map((r) => `<tr class="${r.key === selKey ? "sel" : ""}" data-k="${esc(r.key)}" onclick="openRow(this.dataset.k)">
         <td class="stick">${statusPill(r.decision)}</td>
         ${cols.map((c) => `<td class="${c === tcol ? "title-cell" : ""}" title="${esc(r.values[c] ?? "")}">${r.values[c] == null ? '<span class="null">—</span>' : highlight(r.values[c])}</td>`).join("")}</tr>`).join("")}
@@ -253,6 +253,9 @@ async function renderRows() {
       <button ${page >= pages ? "disabled" : ""} onclick="page++;renderRows()">다음</button></span></div>`
     : `<div class="empty">조건에 맞는 행이 없어요</div>`;
 }
+// 칸 제목 클릭: 오름차순 → 내림차순 → 원래 순서
+function sortBy(c) { if (sort !== c) { sort = c; desc = false; } else if (!desc) desc = true; else { sort = ""; desc = false; } page = 1; renderRows(); }
+const arrow = (c) => sort === c ? `<span class="arrow">${desc ? "▼" : "▲"}</span>` : "";
 function setFlag(v) { onlyFlag = v; page = 1; renderRows(); }
 
 let detail = null, editing = null;

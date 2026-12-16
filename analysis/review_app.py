@@ -153,7 +153,7 @@ def columns(name: str):
 
 
 @app.get("/api/sources/{name}/rows")
-def rows(name: str, q: str = "", flagged: bool = False, status: str = "", sort: str = "", page: int = 1, size: int = 30):
+def rows(name: str, q: str = "", flagged: bool = False, status: str = "", sort: str = "", desc: bool = False, page: int = 1, size: int = 30):
     f, dec = get(name), decisions().get(name, {})
     keep = pd.Series(True, index=f["df"].index)
     if flagged:
@@ -164,9 +164,21 @@ def rows(name: str, q: str = "", flagged: bool = False, status: str = "", sort: 
     if status:
         keep &= acts == ("" if status == "none" else status)
     df = f["df"][keep]
-    if sort == "status":  # 미검토 → 유지 → 가리기 → 제외 → 수정만, 같은 상태 안에서는 원래 순서
-        rank = acts[keep].map({"": 0, "keep": 1, "mask": 2, "drop": 3, "edit": 4})
-        df = df.loc[rank.sort_values(kind="stable").index]
+    if sort == "_status":  # 미검토 → 유지 → 가리기 → 제외 → 수정만
+        by = acts[keep].map({"": 0, "keep": 1, "mask": 2, "drop": 3, "edit": 4})
+    elif sort in df.columns:
+        by = df[sort]
+        num = pd.to_numeric(by, errors="coerce")
+        if num.notna().sum() == by.notna().sum():  # 숫자만 든 글자 칸은 숫자로 비교 (998400 < 1000000)
+            by = num
+    else:
+        by = None
+    if by is not None:  # 같은 값끼리는 원래 순서, 빈 칸은 늘 맨 뒤
+        try:
+            idx = by.sort_values(ascending=not desc, kind="stable", na_position="last").index
+        except TypeError:  # 숫자·글자가 섞인 칸은 글자로 비교
+            idx = by.astype("string").sort_values(ascending=not desc, kind="stable", na_position="last").index
+        df = df.loc[idx]
     part = df.iloc[(page - 1) * size: page * size]
     return {"total": len(df), "columns": list(df.columns.drop("_key")), "kinds": f["kinds"], "labels": f["labels"], "contact": CONTACT,
             "rows": [{"key": r["_key"], "decision": dec.get(r["_key"]),
