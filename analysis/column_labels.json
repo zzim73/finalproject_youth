@@ -60,7 +60,8 @@
     "aplyYmd": "신청 기간 (시작 ~ 끝)",
     "frstRegDt": "최초 등록일시",
     "lastMdfcnDt": "최종 수정일시",
-    "sbizCd": "특화분야 요건 코드"
+    "sbizCd": "특화분야 요건 코드",
+    "cashSprtYn": "지원금 지급 정책 여부 (Y/N, 글자·보조금 코드로 뽑고 기업·대출·상금 뺌)"
   },
   "public_recruit": {
     "recrutPblntSn": "채용공고 번호",
@@ -101,7 +102,7 @@
     "eiEmplRate3": "수료 3개월 후 취업률",
     "certificate": "관련 자격증",
     "title": "훈련과정명",
-    "realMan": "실제 훈련비 (원)",
+    "realMan": "실제훈련비, 정가 (원)",
     "telNo": "훈련기관 전화번호",
     "stdgScor": "만족도 점수",
     "traStartDate": "훈련 시작일",
@@ -116,7 +117,7 @@
     "trngAreaCd": "훈련지역 코드 (11 = 서울)",
     "trprId": "훈련과정 ID",
     "yardMan": "정원",
-    "courseMan": "수강비 (원)",
+    "courseMan": "정부지원 기준 훈련비 (원)",
     "wkendSe": "주말·주중 구분 코드",
     "trainTarget": "훈련 유형 (내일배움카드·K-디지털 등)",
     "trainTargetCd": "훈련 유형 코드",
@@ -124,7 +125,9 @@
     "contents": "과정 내용",
     "subTitleLink": "훈련기관 상세 링크",
     "titleLink": "훈련과정 상세 링크",
-    "titleIcon": "과정 아이콘 HTML (분석엔 불필요)"
+    "titleIcon": "과정 아이콘 HTML (분석엔 불필요)",
+    "wkendNm": "주말·주중 구분",
+    "ncsLclsNm": "NCS 대분류"
   },
   "seoul_culture": {
     "CODENAME": "분류 (공연·전시 등)",
@@ -150,7 +153,8 @@
     "LAT": "위도",
     "IS_FREE": "유료/무료",
     "HMPG_ADDR": "문화포털 상세 링크",
-    "PRO_TIME": "공연 시간"
+    "PRO_TIME": "공연 시간",
+    "theme_rank": "테마 정렬값 (가족·어린이/청소년·어르신 = 1, 화면에서 뒤로)"
   },
   "_크롤링 공통": {
     "id": "청년몽땅 게시글 번호",
@@ -190,7 +194,10 @@
     "suplyHoCo": "공급 호수",
     "totHshldCo": "총 세대수",
     "rentGtn": "임대보증금 (원)",
-    "mtRntchrg": "월 임대료 (원)"
+    "mtRntchrg": "월 임대료 (원)",
+    "recruit_mode": "모집 방식 (공고명의 수시·상시·정례)",
+    "rentGtn_clean": "임대보증금 (원, 매입·전세임대의 0은 빈 칸)",
+    "mtRntchrg_clean": "월 임대료 (원, 매입·전세임대의 0은 빈 칸)"
   },
   "myhome_sale": {
     "pblancId": "공고 ID",
@@ -219,6 +226,7 @@
     "prtpay": "중도금 (원)",
     "surlus": "잔금 (원)",
     "beginDe": "접수 시작일",
-    "endDe": "접수 마감일"
+    "endDe": "접수 마감일",
+    "recruit_mode": "모집 방식 (공고명의 수시·상시·정례)"
   }
 }

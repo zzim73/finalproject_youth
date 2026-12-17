@@ -13,6 +13,7 @@ from pydantic import BaseModel
 import build_clean as bc
 import profile_report as pr
 import preprocess as pp
+import preprocess2 as pp2
 
 app = FastAPI()
 UI = Path(__file__).with_name("review_ui.html")
@@ -64,10 +65,13 @@ LABELS = json.loads(Path(__file__).with_name("column_labels.json").read_text(enc
 
 def label_of(name, col):
     """칸 한글 설명. 크롤링 칸은 이미 한글이라 공통 칸·'목록.' 조각만 설명."""
-    name = name.removeprefix("prep_")
-    extra = {"check_needed": "확인 필요 (조건이 '기타'로만 있는 칸)", "상시": "상시 (먼 날짜·0·날짜 아닌 값)"}
+    name = base(name)
+    extra = {"check_needed": "확인 필요 (조건이 '기타'로만 있는 칸 이름, 2차 확인 이유)", "상시": "상시 (먼 날짜·0·날짜 아닌 값, 온통청년 2차는 신청기간 상시 코드)"}
     if col in extra:
         return extra[col]
+    if col.endswith("Nm") and (col[:-2] in pp2.CODES or col == "zipCdNm"):  # 2차가 만든 코드→한글 칸: jobCdNm ← jobCd
+        code = LABELS.get(name, {}).get(col[:-2], "")
+        return code.split(" 코드")[0] + " (코드를 한글로)"
     for suf, word in (("_start", " 시작일"), ("_end", " 마감일")):
         if col.endswith(suf):
             return (label_of(name, col.removesuffix(suf)) or col.removesuffix(suf)) + word
@@ -78,27 +82,37 @@ def label_of(name, col):
 
 
 def prep_frames():
-    """1차 전처리 결과(data/prep). 목록 칸은 화면용 JSON 글자로."""
+    """1차·2차 전처리 결과(data/prep, data/prep2). 목록 칸은 화면용 JSON 글자로."""
     out = {}
-    for f in sorted(pp.PREP.glob("*.parquet")):
+    for tag, f in [("prep", f) for f in sorted(pp.PREP.glob("*.parquet"))] + [("prep2", f) for f in sorted(pp2.PREP2.glob("*.parquet"))]:
         df = pd.read_parquet(f)
         for c in df.select_dtypes("bool").columns:  # 칸 요약(profile_col)이 참/거짓 칸을 못 다뤄서 Y/N 글자로
             df[c] = df[c].map({True: "Y", False: "N"})
         for c in df.columns:
             if df[c].map(lambda v: hasattr(v, "__len__") and not isinstance(v, str)).any():
                 df[c] = df[c].map(lambda v: json.dumps(list(v), ensure_ascii=False) if hasattr(v, "__len__") and not isinstance(v, str) else v)
-        out[f"prep_{f.stem}"] = df
+        out[f"{tag}_{f.stem}"] = df
     return out
 
 
+_build = threading.Lock()
+
+
 def frames():
-    if not _cache:
-        for name, df in {**bc.load_all(), **prep_frames()}.items():
-            text = df.drop(columns="_key").astype("string").fillna("")  # pandas 3은 astype(str)가 빈칸을 그대로 둠
-            flagged = text.apply(lambda s: s.str.contains(CONTACT, regex=True, na=False)).any(axis=1)
-            _cache[name] = {"df": df, "flagged": flagged, "kinds": {c: kind_of(df[c]) for c in df.columns.drop("_key")},
-                            "labels": {c: label_of(name, c) for c in df.columns.drop("_key")}, "search": text.agg(" ".join, axis=1).str.lower()}
+    with _build:  # 첫 요청 여러 개가 동시에 오면 덜 채워진 목록을 돌려주지 않게
+        if not _cache:
+            _cache.update(build_frames())
     return _cache
+
+
+def build_frames():
+    out = {}
+    for name, df in {**bc.load_all(), **prep_frames()}.items():
+        text = df.drop(columns="_key").astype("string").fillna("")  # pandas 3은 astype(str)가 빈칸을 그대로 둠
+        flagged = text.apply(lambda s: s.str.contains(CONTACT, regex=True, na=False)).any(axis=1)
+        out[name] = {"df": df, "flagged": flagged, "kinds": {c: kind_of(df[c]) for c in df.columns.drop("_key")},
+                     "labels": {c: label_of(name, c) for c in df.columns.drop("_key")}, "search": text.agg(" ".join, axis=1).str.lower()}
+    return out
 
 
 def get(name):
@@ -113,8 +127,8 @@ def decisions():
 
 
 def base(name):
-    """전처리 결과(prep_x)의 검토 결정은 원본 x 에 저장해요. 두 화면의 행 키가 같아요."""
-    return name.removeprefix("prep_")
+    """전처리 결과(prep_x, prep2_x)의 검토 결정은 원본 x 에 저장해요. 행 키가 같아요."""
+    return re.sub(r"^prep2?_", "", name)
 
 
 def save_decisions(d):
@@ -240,6 +254,7 @@ def apply():
     with _lock:
         bc.main()
         pp.main()
+        pp2.main()
         pr.main()
         _cache.clear()  # 전처리 결과를 다시 읽게
-    return {"ok": True, "sources": {n: len(pd.read_parquet(bc.CLEAN / f"{n}.parquet")) for n in frames() if not n.startswith("prep_")}}
+    return {"ok": True, "sources": {n: len(pd.read_parquet(bc.CLEAN / f"{n}.parquet")) for n in frames() if n == base(n)}}
