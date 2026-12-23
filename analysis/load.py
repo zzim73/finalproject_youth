@@ -16,7 +16,7 @@ HOUSE = """_key pblancId houseSn pblancNm sttusNm suplyInsttNm houseTyNm recruit
     sumSuplyCo rcritPblancDe beginDe endDe przwnerPresnatnDe refrnc url pcUrl mobileUrl"""
 TABLES = {  # 출처: (표 이름, 기본 키 칸, 넣을 칸)
     "youthcenter_policy": ("policy", ["plcyNo"], """plcyNo plcyNm plcyExplnCn lclsfNm mclsfNm plcyKywdNm sprvsnInstCdNm lastMdfcnDt
-        plcySprtCn plcyPvsnMthdCdNm cashSprtYn sprtSclCnt
+        plcySprtCn plcyPvsnMthdCdNm cashType sprtSclCnt
         aplyPrdSeCdNm aplyYmd_start aplyYmd_end plcyAplyMthdCn srngMthdCn sbmsnDcmntCn aplyUrlAddr refUrlAddr1 refUrlAddr2
         bizPrdBgngYmd bizPrdEndYmd bizPrdEtcCn
         sprtTrgtMinAge sprtTrgtMaxAge mrgSttsCdNm earnCndSeCdNm earnMinAmt earnMaxAmt earnEtcCn plcyMajorCdNm jobCdNm schoolCdNm
@@ -92,7 +92,7 @@ ITEM = {  # 출처: (item.source, 분류, 원래 키 → item_id, 공통 칸을 
     "youthcenter_policy": ("policy", "정책", lambda r: r["plcyNo"], lambda r: dict(
         title=r["plcyNm"], org=r["sprvsnInstCdNm"], summary=r["plcyExplnCn"],
         age_min=convert("sprtTrgtMinAge", r["sprtTrgtMinAge"]), age_max=convert("sprtTrgtMaxAge", r["sprtTrgtMaxAge"]),
-        apply_start=r["aplyYmd_start"], apply_end=r["aplyYmd_end"], cash_yn=r["cashSprtYn"] == "Y",
+        apply_start=r["aplyYmd_start"], apply_end=r["aplyYmd_end"], cash_type=r["cashType"],
         url=first(r["aplyUrlAddr"], r["refUrlAddr1"]), tags=lst(r["lclsfNm"]) + lst(r["mclsfNm"]) + lst(r["plcyKywdNm"]))),
     "public_recruit": ("recruit", "일자리", lambda r: str(r["recrutPblntSn"]), lambda r: dict(
         title=r["recrutPbancTtl"], org=r["instNm"], summary=join(r["recrutSeNm"], ", ".join(lst(r["hireTypeNmLst"])) or None),
@@ -114,7 +114,7 @@ HOUSE_ITEM = lambda r: dict(  # noqa: E731  임대·분양 공통
     apply_start=r["beginDe"], apply_end=r["endDe"], url=first(r["url"], r["pcUrl"]),
     tags=[t for t in (r["houseTyNm"], r["recruit_mode"]) if first(t)])
 ITEM_COLS = ["item_id", "source", "category", "title", "org", "summary", "region_sido", "region_gu", "age_min", "age_max",
-             "apply_start", "apply_end", "always_open", "cash_yn", "url", "tags", "content_hash"]
+             "apply_start", "apply_end", "always_open", "cash_type", "url", "tags", "content_hash"]
 
 
 def item_id(source, key):
@@ -156,7 +156,7 @@ def statements(src):
         detail = tuple(convert(c, r[c]) for c in cols)
         sido, gu = regions(src, r)
         it = {"item_id": iid, "source": source, "category": category, "region_sido": sido, "region_gu": gu,
-              "always_open": r.get("상시") is True, "cash_yn": None, "age_min": None, "age_max": None, **common(r),
+              "always_open": r.get("상시") is True, "cash_type": None, "age_min": None, "age_max": None, **common(r),
               "content_hash": hashlib.sha256(json.dumps(detail, default=str, ensure_ascii=False).encode()).hexdigest()}
         it = {k: None if isinstance(v, float) and pd.isna(v) else v for k, v in it.items()}
         for c in ("apply_start", "apply_end"):  # 날짜 칸은 convert로 NaT/NaN → None

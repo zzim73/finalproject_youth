@@ -61,7 +61,7 @@
     "frstRegDt": "최초 등록일시",
     "lastMdfcnDt": "최종 수정일시",
     "sbizCd": "특화분야 요건 코드",
-    "cashSprtYn": "지원금 지급 정책 여부 (Y/N, 글자·보조금 코드로 뽑고 기업·대출·상금 뺌)"
+    "cashType": "지원금 종류 (현금: 통장 입금 / 현금성: 이용권·할인·이자 대신 납부 / 아님: 대출·보증·교육 등)"
   },
   "public_recruit": {
     "recrutPblntSn": "채용공고 번호",

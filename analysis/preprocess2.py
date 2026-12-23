@@ -94,23 +94,39 @@ def zip_names(codes, nations):
     return ["전국"] if whole >= SIDO.keys() - {"29", "46"} or whole >= SIDO.keys() - {"12"} else out
 
 
-# 지원금 여부: 1단계 후보(글자·금액 또는 보조금 코드) → 2단계 기업·대출·상금 빼기
-PAY = r"지급|지원금|수당|장려금|보조금"
+# 지원금 종류: 현금(통장 입금) / 현금성(갚지 않는 돈 가치: 이용권·할인·이자 대신 납부) / 아님(대출·보증·교육 등)
+# 금액이 '지원내용'이 아니라 '정책 설명'에만 있는 정책이 많아서 두 칸을 같이 읽는다
+PAY = r"지급|지원금|수당|장려금|보조금|장학금|생활비|활동비|돌봄비|환급"
 CASH = PAY + r"|\d[\d,]*\s*만\s*원|\d[\d,]*\s*원"
+STRONG = r"수당|장학금|생활비|돌봄비|환급|현금|계좌|입금|임차료\s*지원|월세\s*지원"  # 이용권과 같이 있어도 현금
+NEAR = r"이용권|바우처|상품권|할인|감면|보증료\s*지원|초입금|이자\s*(?:비용\s*)?(?:를\s*)?(?:지원|보전)|이차보전|대신\s*납부|지역화폐"
 FIRM = r"사업주|기업\s*대상|채용\s*기업|고용\s*기업|기업에\s*지원"
 WAGE = r"인건비"  # 기관·기업에 주는 인턴 인건비는 '1인당'이 있어도 청년 지원금이 아님
 YOUTH = r"청년에게|참여\s*청년|청년\s*본인|1인당|개인당|청년\s*1인"
 PRIZE = r"대회|공모전|시상|경진"
+DEBT = r"채무조정|신용회복"  # 있던 빚을 정리해 주는 것은 새로 받는 돈이 아님 (초입금을 대신 내 주면 현금성)
+RUN = r"(?:센터|시설|기관|플랫폼)\s*(?:운영|구축)"  # 기관 운영 사업은 설명에 '청년수당' 같은 말이 있어도 청년에게 주는 돈이 아님
+LOAN, VOUCHER, TAX = ("0042003", "0042007"), "0042010", "0042009"
 
 
-def cash_yn(df):
-    text = df["plcyNm"].fillna("") + " " + df["plcySprtCn"].fillna("")
+def cash_type(df):
+    text = df["plcyNm"].fillna("") + " " + df["plcySprtCn"].fillna("") + " " + df["plcyExplnCn"].fillna("")
     code = df["plcyPvsnMthdCd"].astype(str)
-    cand = text.str.contains(CASH) | (code == "0042006")
-    loan = code.isin(["0042003", "0042007"]) & ~text.str.contains(PAY)
-    prize = text.str.contains(PRIZE) & ~text.str.contains(r"수당|장려금|지원금")
-    out = (text.str.contains(FIRM) & ~text.str.contains(YOUTH)) | text.str.contains(WAGE) | loan | prize
-    return (cand & ~out).map({True: "Y", False: "N"})
+    has = lambda pat: text.str.contains(pat)
+    title = df["plcyNm"].fillna("")
+    no = ((has(FIRM) & ~has(YOUTH)) | has(WAGE) | (has(DEBT) & ~has(r"초입금")) | (has(PRIZE) & ~has(r"수당|장려금|지원금|장학금"))
+          | title.str.contains(RUN))
+    loan = code.isin(LOAN)
+    near = has(NEAR) | (code == VOUCHER) | (code == TAX)
+    cash = has(CASH) | (code == "0042006")
+    out = pd.Series("아님", index=df.index)
+    out[cash] = "현금"
+    out[near & ~has(STRONG)] = "현금성"  # '이용권(카드) 지급'처럼 지급이 있어도 이용권이면 현금성
+    out[loan] = "아님"
+    out[loan & has(NEAR)] = "현금성"  # 대출 자체는 갚아야 하지만 이자를 대신 내 주면 현금성
+    out[no] = "아님"
+    out[has(DEBT) & has(r"초입금")] = "현금성"  # 빚 갚기 첫 납입금을 대신 내 줌
+    return out
 
 
 # 사업기간 글(bizPrdEtcCn) → 날짜. 연도만 있으면 1월 1일 ~ 12월 31일, 월까지면 그 달 첫날 ~ 마지막 날
@@ -182,7 +198,7 @@ def youthcenter_policy(df, raw):
             [t.get(x, x) for x in as_list(v)] if as_list(v) is not None else t.get(v, v) if isinstance(v, str) else none))
         df = put_after(df, c, f"{c}Nm", df[c].map(name))
     df = put_after(df, "zipCd", "zipCdNm", df["zipCd"].map(lambda v: zip_names(v, nations)))
-    df = put_after(df, "plcyPvsnMthdCdNm", "cashSprtYn", cash_yn(df))
+    df = put_after(df, "plcyPvsnMthdCdNm", "cashType", cash_type(df))
     r = df["bizPrdEtcCn"].map(biz_period)
     df["bizPrdBgngYmd"] = df["bizPrdBgngYmd"].fillna(r.str[0])
     df["bizPrdEndYmd"] = df["bizPrdEndYmd"].fillna(r.str[1])
@@ -287,9 +303,13 @@ assert zip_names(sorted(_all), _n) == ["전국"]
 assert "전국" not in zip_names(sorted(_all - {"27110"}), _n) and "대구 전체" not in zip_names(sorted(_all - {"27110"}), _n)
 assert "부산 일부" in zip_names(sorted(_all - {"26140"}), _n) and "전국" not in zip_names(sorted(_all - {"11380"}), _n)
 assert zip_names(["11380"], _n) == ["서울 은평구"] and zip_names([*SEOUL_GU, "26110"], _n) == ["서울 전체", "부산 일부"]
-_d = pd.DataFrame({"plcyNm": ["청년수당", "기업 인턴", "월세대출"], "plcySprtCn": ["월 50만원 지급", "기업 대상 인건비 지급", "보증"],
-                   "plcyPvsnMthdCd": ["0042006", "0042006", "0042007"]})
-assert cash_yn(_d).tolist() == ["Y", "N", "N"]
+_d = pd.DataFrame({
+    "plcyNm": ["청년수당", "기업 인턴", "월세대출", "문화패스", "학자금 이자지원", "2026 장학금", "채무조정", "청년센터 운영"],
+    "plcySprtCn": ["월 50만원 지급", "기업 대상 인건비 지급", "보증", "20만원 상당 문화이용권(카드) 지급", "대출 이자 지원", "학업 부담 완화",
+                   "원금 조정", "강의"],
+    "plcyExplnCn": [None, None, None, None, None, "연간 300만 원 장학금 지원", None, "청년수당 등 시책사업 추진"],
+    "plcyPvsnMthdCd": ["0042006", "0042006", "0042007", "0042010", "0042003", "0042005", "0042013", "0042002"]})
+assert cash_type(_d).tolist() == ["현금", "아님", "아님", "현금성", "현금성", "현금", "아님", "아님"], cash_type(_d).tolist()
 
 
 def main():

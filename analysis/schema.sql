@@ -90,7 +90,7 @@ CREATE TABLE item (
   apply_start DATE,
   apply_end DATE,
   always_open BOOLEAN NOT NULL DEFAULT false,
-  cash_yn BOOLEAN,
+  cash_type VARCHAR(10),
   url TEXT,
   tags TEXT[],
   is_active BOOLEAN NOT NULL DEFAULT true,
@@ -111,7 +111,7 @@ COMMENT ON COLUMN item.age_max IS '최대 나이 (정책만)';
 COMMENT ON COLUMN item.apply_start IS '신청·접수·행사 시작일';
 COMMENT ON COLUMN item.apply_end IS '신청·접수·행사 마감일';
 COMMENT ON COLUMN item.always_open IS '상시 신청';
-COMMENT ON COLUMN item.cash_yn IS '지원금 여부 (정책만)';
+COMMENT ON COLUMN item.cash_type IS '지원금 종류: 현금 / 현금성 / 아님 (정책만)';
 COMMENT ON COLUMN item.url IS '대표 링크';
 COMMENT ON COLUMN item.tags IS '[목록] 분류·키워드';
 COMMENT ON COLUMN item.is_active IS '이번 수집에 없으면 false';
@@ -129,7 +129,7 @@ CREATE TABLE policy (
   last_mdfcn_dt DATE,
   plcy_sprt_cn TEXT,
   plcy_pvsn_mthd_cd_nm TEXT,
-  cash_sprt_yn TEXT,
+  cash_type TEXT,
   sprt_scl_cnt BIGINT,
   aply_prd_se_cd_nm TEXT,
   aply_ymd_start DATE,
@@ -171,7 +171,7 @@ COMMENT ON COLUMN policy.sprvsn_inst_cd_nm IS '주관기관명';
 COMMENT ON COLUMN policy.last_mdfcn_dt IS '최종 수정일시';
 COMMENT ON COLUMN policy.plcy_sprt_cn IS '지원 내용';
 COMMENT ON COLUMN policy.plcy_pvsn_mthd_cd_nm IS '정책 제공방법';
-COMMENT ON COLUMN policy.cash_sprt_yn IS '지원금 지급 정책 여부 (Y/N, 글자·보조금 코드로 뽑고 기업·대출·상금 뺌)';
+COMMENT ON COLUMN policy.cash_type IS '지원금 종류 (현금: 통장 입금 / 현금성: 이용권·할인·이자 대신 납부 / 아님: 대출·보증·교육 등)';
 COMMENT ON COLUMN policy.sprt_scl_cnt IS '지원 규모 (인원·건수)';
 COMMENT ON COLUMN policy.aply_prd_se_cd_nm IS '신청기간 구분';
 COMMENT ON COLUMN policy.aply_ymd_start IS '신청 기간 시작일';
