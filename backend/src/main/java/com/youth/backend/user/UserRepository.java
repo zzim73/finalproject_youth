@@ -1,6 +1,8 @@
 package com.youth.backend.user;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.util.Optional;
 
@@ -11,4 +13,6 @@ public interface UserRepository extends JpaRepository<User, Long> {
 
     boolean existsByEmail(String email); // 가입할 때 이메일 중복 확인
 
+    @Query(value = "select exists(select 1 from user_profile where user_id = :id)", nativeQuery = true)
+    boolean hasProfile(@Param("id") Long userId); // 내 정보의 "프로필 유무"
 }

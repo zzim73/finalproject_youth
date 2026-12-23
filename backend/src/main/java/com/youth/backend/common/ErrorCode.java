@@ -9,6 +9,7 @@ public enum ErrorCode {
     LOGIN_FAILED(HttpStatus.UNAUTHORIZED, "이메일이나 비밀번호가 맞지 않아요."),
     CSRF_FAILED(HttpStatus.FORBIDDEN, "보안 확인에 실패했어요. 새로고침 후 다시 시도해 주세요."),
     NOT_FOUND(HttpStatus.NOT_FOUND, "찾을 수 없어요."),
+    EMAIL_TAKEN(HttpStatus.CONFLICT, "이미 가입된 이메일이에요."), // 문서에 없음: 회원가입용으로 추가
     VERSION_CONFLICT(HttpStatus.CONFLICT, "다른 곳에서 먼저 수정됐어요. 새로고침해 주세요."),
     ALREADY_RUNNING(HttpStatus.CONFLICT, "아직 만드는 중이에요. 잠시 기다려 주세요."),
     FILE_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "파일은 10MB까지 올릴 수 있어요."),

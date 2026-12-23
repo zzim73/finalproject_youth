@@ -46,7 +46,14 @@ public class GlobalExceptionHandler {
     }
 
     public static ResponseEntity<ErrorResponse> reply(ErrorCode code, String message) {
-        return ResponseEntity.status(code.status).body(new ErrorResponse(code.name(), message, newId()));
+        return ResponseEntity.status(code.status).body(body(code, message));
+    }
+
+    /** 답장 내용 + 기록장 한 줄. 경비원(SecurityConfig)도 같이 쓴다 */
+    public static ErrorResponse body(ErrorCode code, String message) {
+        String id = newId();
+        log.warn("requestId={} code={} message={}", id, code, message); // 사용자 쪽 실수라 warn
+        return new ErrorResponse(code.name(), message, id);
     }
 
     static String newId() {
