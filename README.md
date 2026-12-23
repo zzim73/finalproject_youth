@@ -8,10 +8,11 @@
 자세한 역할과 앞으로 추가할 폴더는 [ARCHITECTURE.md](ARCHITECTURE.md) 참고.
 
 ```
+analysis/     ★ 데이터 수집·전처리·DB 적재·검토 화면
 app/          FastAPI 서버 (main.py, routes/)
 frontend/ai/  ★ 청년몽땅 AI 채팅 화면 (직접 수정하는 곳)  → /ai/
-crawler/      데이터 수집·화면 복제 스크립트 + templates/
-data/         수집 데이터          (git 제외, 팀원에게 따로 받기)
+crawler/      목업 화면용 수집·복제 스크립트 + templates/
+data/         데이터                (git 제외, 팀원에게 따로 받기)
 site/         원본 사이트 복제본    (git 제외, build_site.py 로 생성) → /
 ```
 
@@ -27,10 +28,32 @@ pip install -r requirements.txt            # 패키지 설치
 .venv/bin/uvicorn app.main:app --port 8000 --reload   # http://localhost:8000 , 채팅: /ai/
 ```
 
-`cp .env.example .env` 후 `OPENAI_API_KEY`, `OPENAI_MODEL`을 채운다.
+`cp .env.example .env` 후 `OPENAI_API_KEY`, `OPENAI_MODEL`을 채운다. 데이터 수집·적재에는 API 키들과 `DATABASE_URL`도 필요하다.
 데이터를 새로 모을 때만: `.venv/bin/python crawler/crawl.py` (약 1시간, 중단 후 재실행 시 이어받기)
 
-## 데이터 (`data/`)
+## 데이터 처리 (`analysis/`)
+
+서비스에 쓰는 데이터는 공공 API 5개(출처 6개)다. 크롤링 데이터는 목업 화면에만 쓴다.
+
+| 출처 | DB 표 |
+|---|---|
+| 온통청년 청년정책 | policy |
+| 공공기관 채용정보 | recruit |
+| 고용24 내일배움카드 훈련과정 | training |
+| 서울 문화행사 | culture_event |
+| 마이홈 공공임대 / 공공분양 | housing_rent / housing_sale |
+
+모든 공고는 공통 목록 `item`에 한 줄씩 들어가고, 상세 표와 `item_id`로 이어진다.
+
+```bash
+.venv/bin/python analysis/pipeline.py            # API 수집 → 정제 → 1차 → 2차 → data/final (DB 넣을 모양)
+.venv/bin/python analysis/load.py                # data 를 DB에 넣기 (.env 의 DATABASE_URL)
+.venv/bin/python -m uvicorn review_app:app --app-dir analysis --port 8100   # 검토 화면 http://localhost:8100
+```
+
+검토 화면에서는 원본 → 1차 → 2차 → 최종(DB 모양)을 단계별로 보고, 행마다 유지·가리기·제외를 고를 수 있다.
+
+## 크롤링 데이터 (`data/`, 목업 화면용)
 
 | 파일 | 원본 메뉴 | 비고 |
 |---|---|---|

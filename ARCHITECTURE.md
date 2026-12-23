@@ -1,43 +1,54 @@
 # 구조
 
-폴더는 **하는 일별로** 맨 위에서 나눈다. 서버는 요청을 받아 넘기기만 하고, AI 로직은 `agents/`, 모델 연결은 `llm/`에 둔다.
-아래 "예정" 폴더는 기능을 만들 때 추가한다 (빈 폴더를 미리 만들지 않음).
+## 전체 흐름
 
 ```
-app/                    FastAPI 서버: 요청 받고 그래프 호출만 (얇게)
-  main.py               라우터 등록 + 화면 파일 연결
-  config.py             경로, .env
-  prompts.py            채팅 시스템 프롬프트 (agents/ 생기면 그쪽으로 이동)
-  routes/
-    chat.py             POST /api/chat  청년 채팅
-    proxy.py            로컬에 없는 원본 *.do API → 원본 사이트
-    documents.py        (예정) 문서 쓰레드
-    partner.py          (예정) 게시 요청 초안
-agents/                 (예정) LangGraph
-  youth/                청년 스웜: 정책 상담 ⇄ 문서 작성 핸드오프
-  partner/              게시 초안 파이프라인: 포스터 판독(VLM) → 추출 → 검증 → 초안
-llm/                    (예정) LLM·VLM 연결 한 곳. 모델 이름은 .env
-schemas/                (예정) 게시 요청 폼 항목 등 Pydantic 스키마
-mcp_server/             (예정) 정책 데이터 검색 도구 (data/ 조회)
-frontend/               직접 만드는 화면
-  ai/                   청년몽땅 AI 채팅          → /ai/
-  partner/              (예정) 게시 요청 + AI 초안 → /partner/
-site/                   원본 사이트 복제본 (자동 생성, 직접 수정 X, git 제외) → /
-crawler/                crawl.py(수집) · mirror.py(원본 틀·자산) · build_site.py(site/ 생성) · templates/
-data/                   수집 데이터 .jsonl/.csv (git 제외), cache/ 는 목록 캐시·로그
+화면 (청년몽땅 목업 + AI 채팅)
+  │  REST
+  ▼
+Spring 백엔드 ── 로그인·세션, 조건 판정, 값 검사, 저장 (메인 백엔드)
+  │  내부 호출                         │
+  ▼                                   ▼
+Python AI 서버 (FastAPI)            PostgreSQL (AWS RDS + pgvector)
+  검색·답변·양식 읽기·초안·비서        공고·정책 데이터, 사용자·대화·알림·문서
+  │
+  ▼
+OpenAI
 ```
 
-## 두 가지 AI 흐름
+- MCP는 **메일 보내기** 하나에만 쓴다.
+- 데이터는 공공 API 5개(출처 6개)에서 받아 `analysis/`에서 정리한 뒤 DB에 넣는다. 크롤링 데이터는 목업 화면용으로만 쓰고 분석·적재하지 않는다.
 
-| | 청년용 | 협력업체용 |
-|---|---|---|
-| 화면 | `frontend/ai/` 채팅 | `frontend/partner/` 게시 요청 |
-| 형태 | 대화가 이어짐 | 버튼 한 번 |
-| 그래프 | 스웜 + 핸드오프 | 순서가 정해진 파이프라인 |
-| 모델 | LLM | VLM + LLM |
-| 끝 | 답변, 문서 초안 (제작 문서 탭) | 폼 칸별 초안 → 사람이 확인 후 제출 |
+## 기능 세 가지
+
+| 기능 | 하는 일 |
+|---|---|
+| 챗봇 (RAG) | 질문에 맞는 공고·정책을 찾아 근거와 함께 답한다 |
+| 비서 에이전트 | 대화로 프로필을 받아 등록하고, 지금 신청할 수 있는 혜택을 골라 주고, 나이·취업·입학 같은 변화에 맞춰 메일로 알린다 |
+| 문서 쓰레드 | 서류가 필요한 공고(부동산·자기소개서)의 신청 양식을 읽고 초안을 만든다 |
+
+## 폴더
+
+```
+analysis/     데이터: 수집 → 정제 → 1차·2차 전처리 → DB 적재, 검토 화면
+  collect.py      API 원본 저장 (data/raw)
+  build_clean.py  정제 (data/clean)
+  preprocess.py   1차 전처리 (data/prep)
+  preprocess2.py  2차 전처리 (data/prep2)
+  load.py         DB에 넣는 모양 만들기(--export → data/final)·DB 적재
+  pipeline.py     위 과정을 한 번에
+  schema.sql      ERD 표 20개 생성
+  review_app.py   검토 화면 서버 (review_ui.html)
+app/          Python 서버 (FastAPI): 지금은 채팅과 목업 화면 연결
+frontend/ai/  AI 채팅 화면                       → /ai/
+crawler/      목업 화면(site/)을 만드는 수집·복제 스크립트
+data/         데이터 (git 제외, 팀원에게 따로 전달)
+site/         원본 사이트 복제본 (git 제외, 자동 생성) → /
+```
+
+Spring 백엔드(`backend/`)는 만드는 중이라 아직 저장소에 없다.
 
 ## 원칙
-- `.env` 키는 서버(`app/config.py`)에서만 읽고 브라우저로 보내지 않는다.
-- AI는 초안까지만 만든다. 제출·게시는 사람이 한다.
-- `site/`, `data/`는 원본 사이트에서 온 것이라 저장소에 올리지 않는다.
+- `.env` 키는 서버에서만 읽고 브라우저로 보내지 않는다.
+- AI는 초안까지만 만든다. 신청·제출은 사람이 한다.
+- `data/`, `site/`는 저장소에 올리지 않는다.
