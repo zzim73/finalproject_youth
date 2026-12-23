@@ -93,7 +93,8 @@
     "ongoingYn": "진행중 여부",
     "decimalDay": "마감까지 남은 날 (추정)",
     "files": "첨부파일 목록",
-    "steps": "전형 단계 목록"
+    "steps": "전형 단계 목록",
+    "recruit_mode": "모집 방식 (공고 제목의 수시·상시·정례)"
   },
   "work24_training": {
     "eiEmplCnt3Gt10": "수료 3개월 후 취업자 수 (10인 이상 과정, 추정)",
@@ -112,6 +113,7 @@
     "trprDegr": "훈련과정 회차",
     "address": "훈련기관 주소",
     "traEndDate": "훈련 종료일",
+    "traMonths": "훈련 기간 (개월, 30.4일 = 1개월)",
     "subTitle": "훈련기관명",
     "instCd": "훈련기관 코드",
     "trngAreaCd": "훈련지역 코드 (11 = 서울)",

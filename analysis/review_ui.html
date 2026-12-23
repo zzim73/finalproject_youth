@@ -156,8 +156,10 @@ const STATUS = { keep: ["유지", "s-keep"], mask: ["가리기", "s-mask"], drop
 let sources = [], cur = null, tab = "rows", page = 1, q = "", onlyFlag = false, status = "", sort = "", desc = false, contactRe = null, rowsCache = [], selKey = null;
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const stage = (n) => n.startsWith("prep2_") ? 2 : n.startsWith("prep_") ? 1 : 0, baseOf = (n) => n.replace(/^prep2?_/, "");
-const label = (n) => stage(n) ? [(LABELS[baseOf(n)] || [baseOf(n)])[0], `${stage(n)}차 전처리 결과 · 유지·가리기·제외는 원본에 저장, 칸 고치기는 원본에서`] : LABELS[n] || [n, ""];
+const stage = (n) => n.startsWith("final_") ? 3 : n.startsWith("prep2_") ? 2 : n.startsWith("prep_") ? 1 : 0, baseOf = (n) => n.replace(/^(prep2?|final)_/, "");
+const FINAL = { item: "공통 목록 (전체 공고)", policy: "청년정책", recruit: "공공기관 채용", training: "직업훈련",
+  culture_event: "서울 문화행사", housing_rent: "마이홈 임대", housing_sale: "마이홈 분양" };
+const label = (n) => stage(n) === 3 ? [`${FINAL[baseOf(n)] || baseOf(n)} · ${baseOf(n)}`, "DB에 들어간 최종 모양 (보기 전용, 검토 결정은 원본에서)"] : stage(n) ?[(LABELS[baseOf(n)] || [baseOf(n)])[0], `${stage(n)}차 전처리 결과 · 유지·가리기·제외는 원본에 저장, 칸 고치기는 원본에서`] : LABELS[n] || [n, ""];
 const api = async (url, opt) => { const r = await fetch(url, opt); if (!r.ok) throw new Error((await r.json()).detail || r.status); return r.json(); };
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 1800); }
 function statusOf(d) { if (!d) return null; return d.action || (d.edits ? "edit" : null); }
@@ -173,7 +175,7 @@ async function loadSources() {
   sources = await api("/api/sources");
   const at = (k) => sources.filter((s) => stage(s.name) === k), crawl = (s) => baseOf(s.name).startsWith("crawl_");
   const raw = at(0), prep = at(1), prep2 = at(2);
-  const groups = { "2차 전처리 · API": prep2.filter((s) => !crawl(s)), "2차 전처리 · 크롤링": prep2.filter(crawl),
+  const groups = { "최종 · DB에 들어간 모양": at(3), "2차 전처리 · API": prep2.filter((s) => !crawl(s)), "2차 전처리 · 크롤링": prep2.filter(crawl),
     "1차 전처리 · API": prep.filter((s) => !crawl(s)), "1차 전처리 · 크롤링": prep.filter(crawl),
     "원본 · API": raw.filter((s) => !s.name.startsWith("crawl_")), "원본 · 크롤링": raw.filter((s) => s.name.startsWith("crawl_")) };
   $("nav").innerHTML = Object.entries(groups).map(([g, list]) => `<div class="group">${g}</div>` + list.map((s) => `

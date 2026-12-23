@@ -3,13 +3,14 @@ S3에 올릴 때와 같은 폴더 구조라 나중에 `aws s3 sync data/raw s3:/
 
 사용: .venv/bin/python analysis/collect.py [출처 ...]   (생략 시 전체)
 """
-import os, sys, time, datetime as dt
+import json, os, re, sys, time, datetime as dt
 from pathlib import Path
 import requests
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import app.config  # noqa: F401  (.env 로드)
+from build_clean import EXTRACT
 
 E = os.environ
 TODAY = dt.date.today()
@@ -62,11 +63,14 @@ def is_empty(name, text):
         or ('"response"' in text and '"item"' not in text)
 
 
+TOTAL = re.compile(r'"(?:totalCount|totCount|scn_cnt|list_total_count)"\s*:\s*"?(\d+)')
+
+
 def fetch(name):
+    """전부 받았을 때만 저장한다. 중간에 끊기면 False (오늘 폴더를 안 만들어서 지난 수집본을 계속 씀)."""
     url, params, page_param, ext, max_pages, headers = SOURCES[name]
     out = RAW / name / f"dt={TODAY.isoformat()}"
-    out.mkdir(parents=True, exist_ok=True)
-    saved = 0
+    pages = []
     for p in range(1, max_pages + 1):
         if name == "seoul_culture":
             a = (p - 1) * 1000 + 1
@@ -76,18 +80,39 @@ def fetch(name):
         text = r.text
         if r.status_code != 200 or ("SERVICE_KEY" in text and "ERROR" in text):
             print(f"  [{name}] {r.status_code} 실패: {text[:120]!r}")
-            break
+            return False
         if is_empty(name, text):
             break
-        (out / f"page_{p:03d}.{ext}").write_text(text, encoding="utf-8")
-        saved += 1
+        pages.append(text)
         time.sleep(DELAY)
-    print(f"[{name}] {saved}페이지 저장 → {out.relative_to(ROOT)}")
+    counts = [len(EXTRACT[name](json.loads(t))) for t in pages]
+    total = TOTAL.search(pages[0]) if pages else None
+    want = min(int(total.group(1)), max_pages * counts[0]) if total else 1
+    if sum(counts) < want * 0.99:  # 받는 동안 몇 건 늘고 주는 건 봐준다
+        print(f"[{name}] 덜 받음: {sum(counts)} / {want}건 → 저장 안 함")
+        return False
+    out.mkdir(parents=True, exist_ok=True)
+    for old in out.glob("page_*"):  # 같은 날 다시 받으면 새것으로 바꾼다
+        old.unlink()
+    for p, text in enumerate(pages, 1):
+        (out / f"page_{p:03d}.{ext}").write_text(text, encoding="utf-8")
+    print(f"[{name}] {len(pages)}페이지 {sum(counts)}건 저장 → {out}")
+    return True
+
+
+def collect(names):
+    """받지 못한 출처 이름 목록을 돌려준다."""
+    failed = []
+    for n in names:
+        try:
+            ok = fetch(n)
+        except (requests.RequestException, ValueError, KeyError, TypeError) as e:  # 오류 글에 API 키가 든 주소가 있어 종류만 찍는다
+            print(f"[{n}] 요청·응답 오류: {type(e).__name__}")
+            ok = False
+        if not ok:
+            failed.append(n)
+    return failed
 
 
 if __name__ == "__main__":
-    for n in (sys.argv[1:] or SOURCES):
-        try:
-            fetch(n)
-        except requests.RequestException as e:
-            print(f"[{n}] 요청 오류: {type(e).__name__}")
+    sys.exit(1 if collect(sys.argv[1:] or SOURCES) else 0)

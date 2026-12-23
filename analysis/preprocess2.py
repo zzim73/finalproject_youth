@@ -1,6 +1,7 @@
 """2차 전처리: data/prep/<출처>.parquet (1차 결과) → data/prep2/<출처>.parquet
 원칙 (팀 합의)
-  - 값을 고치고 새 칸을 만드는 처리만. 행·칸은 지우지 않는다 (_key 포함)
+  - 값을 고치고 새 칸을 만드는 처리만. 행·칸은 지우지 않는다 (_key 포함).
+    예외: 문화행사 STRTDATE·END_DATE (DATE_start·DATE_end와 같은 값)
   - 오늘 날짜·지역으로 거르지 않는다 (검색할 때 한다)
   - 확인할 것은 check_needed (list) 하나에 모은다: 1차의 '칸 이름' + 2차의 '이유 글자'
   - 코드 → 한글 칸은 API 방식대로 <코드칸>Nm (예: jobCd → jobCdNm), 코드 칸 바로 뒤에 둔다
@@ -9,6 +10,7 @@
 사용: .venv/bin/python analysis/preprocess2.py
 """
 import calendar, re
+from collections import Counter
 import numpy as np
 import pandas as pd
 import build_clean as bc
@@ -70,23 +72,26 @@ SEOUL_GU = {"11110": "종로구", "11140": "중구", "11170": "용산구", "1120
 
 def zip_names(codes, nations):
     """거주지역 코드 목록 → ['전국'] / ['서울 전체', '경기 일부'] / ['서울 은평구'] 처럼 짧게.
-    nations: 전국 대상 정책들의 코드 묶음들 (시군구 개편 전후로 버전이 여러 개라 하나라도 맞으면 전국·전체)"""
+    전체 = 그 시도 번호가 전부 있음, 전국 = 모든 시도가 전체.
+    nations: 전국 대상 정책들의 코드 묶음들 (시군구 개편 전후로 번호 목록이 여러 개라 하나라도 다 있으면 전체)"""
     codes = set(as_list(codes) or [])
     if not codes:
         return None
-    if any(codes >= n for n in nations):
-        return ["전국"]
-    out = []
+    out, whole = [], set()
     for p in sorted({c[:2] for c in codes}):
         mine = {c for c in codes if c[:2] == p}
         sido = SIDO.get(p, p)
-        if any(mine >= {c for c in n if c[:2] == p} for n in nations):
+        seen = Counter(frozenset(c for c in n if c[:2] == p) for n in nations)
+        refs = [r for r, k in seen.items() if r and k >= 2]  # 한 번만 나온 목록은 번호가 빠진 것이라 기준으로 쓰지 않음
+        if mine >= SEOUL_GU.keys() if p == "11" else any(mine >= r for r in refs):
+            whole.add(p)
             out.append(f"{sido} 전체")
         elif p == "11":
             out += [f"서울 {SEOUL_GU.get(c, c)}" for c in sorted(mine)]
         else:
             out.append(f"{sido} 일부")
-    return out
+    # 광주·전남은 한 앞자리(12) 또는 따로(29·46)
+    return ["전국"] if whole >= SIDO.keys() - {"29", "46"} or whole >= SIDO.keys() - {"12"} else out
 
 
 # 지원금 여부: 1단계 후보(글자·금액 또는 보조금 코드) → 2단계 기업·대출·상금 빼기
@@ -188,12 +193,14 @@ def youthcenter_policy(df, raw):
 
 # ── 마이홈 공공임대·분양 (같은 처리를 같이) ─────────────────
 PHONE = r"(\d{2,4}-\d{3,4}(?:-\d{4})?)"
+MODE = r"(수시|(?<!임)상시(?!험)|정례)"  # 공고 이름의 모집 방식 (마이홈·채용 같은 규칙). '임상시험'의 상시는 제외
 
 
 def myhome(df, flags):
     df["pblancNm"] = df["pblancNm"].str.replace(r"^\s*\[정정공고\]\s*", "", regex=True)  # 정정 여부는 sttusNm에 남아 있음
     df["refrnc"] = df["refrnc"].str.extract(PHONE)[0]
-    df = put_after(df, "pblancNm", "recruit_mode", df["pblancNm"].str.extract(r"(수시|상시|정례)")[0])
+    df = put_after(df, "pblancNm", "recruit_mode", df["pblancNm"].str.extract(MODE)[0])
+    df["상시"] = df["상시"] | (df["recruit_mode"] == "상시")  # 이름이 '상시'면 상시 (마감일 칸은 그대로 둠)
     if not flags:  # 분양은 접수 기간 뜻이 달라 확인 표시를 하지 않음
         return df
     days = (pd.to_datetime(df["endDe"]) - pd.to_datetime(df["beginDe"])).dt.days
@@ -222,7 +229,13 @@ NCS = {"01": "사업관리", "02": "경영.회계.사무", "03": "금융.보험"
        "18": "섬유.의복", "19": "전기.전자", "20": "정보통신", "21": "식품가공", "22": "인쇄.목재.가구.공예", "23": "환경.에너지.안전", "24": "농림어업"}
 
 
+def tra_months(start, end):
+    """훈련 기간(개월, 소수 첫째 자리). 시작일·종료일을 모두 포함한 날수 ÷ 한 달 평균 30.4일"""
+    return (((pd.to_datetime(end) - pd.to_datetime(start)).dt.days + 1) / 30.4).round(1)
+
+
 def work24_training(df, raw):
+    df = put_after(df, "traEndDate", "traMonths", tra_months(df["traStartDate"], df["traEndDate"]))
     df = put_after(df, "wkendSe", "wkendNm", df["wkendSe"].map({"1": "주말", "2": "주말·주중 혼합", "3": "주중"}))
     df = put_after(df, "ncsCd", "ncsLclsNm", df["ncsCd"].str[:2].map(NCS))
     df["telNo"] = df["telNo"].mask(df["telNo"].fillna("").str.match(r"^-|.*-$|^[-\s]+$"))  # 1600- 같은 대표번호는 '-'로 끝나지 않음
@@ -234,11 +247,21 @@ def work24_training(df, raw):
 # ── 서울 문화행사 ──────────────────────────────────────────
 def seoul_culture(df, raw):
     add_check(df, df["DATE_end"] < df["DATE_start"], "날짜 역전")
+    for a, b in (("DATE_start", "STRTDATE"), ("DATE_end", "END_DATE")):
+        assert df[a].fillna("").eq(df[b].fillna("")).all(), f"{a}와 {b} 값이 다름"  # 다르면 지우지 않고 멈춘다
+    df = df.drop(columns=["STRTDATE", "END_DATE"])
     df["theme_rank"] = df["THEMECODE"].isin(["가족 문화행사", "어린이/청소년 문화행사", "어르신 문화행사"]).astype(int)  # 화면에서 뒤로
     return df
 
 
-STEPS = {f.__name__: f for f in (youthcenter_policy, myhome_rent, myhome_sale, work24_training, seoul_culture)}
+# ── 공공기관 채용 ──────────────────────────────────────────
+def public_recruit(df, raw):
+    df = put_after(df, "recrutPbancTtl", "recruit_mode", df["recrutPbancTtl"].str.extract(MODE)[0])
+    df["상시"] = df["상시"] | (df["recruit_mode"] == "상시")  # '상시모집'·'상시채용' 공고
+    return df
+
+
+STEPS = {f.__name__: f for f in (youthcenter_policy, myhome_rent, myhome_sale, public_recruit, work24_training, seoul_culture)}
 
 
 # 규칙 자가 점검
@@ -255,10 +278,15 @@ assert biz_period("2026.07.29.이후 부터 시행") == ("2026-07-29", None, Fal
 assert biz_period("'20.6월~'25.7월(1단계) / '26~'30(2딘계)") == (None, None, True)
 assert biz_period("~12.31.") == (None, None, True) and biz_period("2025년 12월 31일") == (None, None, True)
 assert biz_period("상시") == (None, None, False)
+assert pd.Series(["정규직 상시 모집", "간호부-임상시험센터 채용", "수시채용"]).str.extract(MODE)[0].fillna("-").tolist() == ["상시", "-", "수시"]
+assert tra_months(pd.Series(["2026-01-01", "2026-12-15"]), pd.Series(["2026-06-30", "2026-12-16"])).tolist() == [6.0, 0.1]
 assert biz_period("1996년 첫 시행") == ("1996-01-01", None, False)
-_n = [{"11380", "11110", "26110", "26140"}, {"11380", "11110", "26999"}]
-assert zip_names(["11380"], _n) == ["서울 은평구"] and zip_names(["11380", "11110", "26999"], _n) == ["전국"]
-assert zip_names(["11380", "11110", "26110"], _n) == ["서울 전체", "부산 일부"]
+_all = {*SEOUL_GU, *(f"{p}110" for p in SIDO if p not in ("11", "29", "46")), "26140"}
+_n = [_all, _all, _all - {"26140"}, {"27110"}]  # 번호가 빠진 묶음이 섞여 있어도 기준은 _all
+assert zip_names(sorted(_all), _n) == ["전국"]
+assert "전국" not in zip_names(sorted(_all - {"27110"}), _n) and "대구 전체" not in zip_names(sorted(_all - {"27110"}), _n)
+assert "부산 일부" in zip_names(sorted(_all - {"26140"}), _n) and "전국" not in zip_names(sorted(_all - {"11380"}), _n)
+assert zip_names(["11380"], _n) == ["서울 은평구"] and zip_names([*SEOUL_GU, "26110"], _n) == ["서울 전체", "부산 일부"]
 _d = pd.DataFrame({"plcyNm": ["청년수당", "기업 인턴", "월세대출"], "plcySprtCn": ["월 50만원 지급", "기업 대상 인건비 지급", "보증"],
                    "plcyPvsnMthdCd": ["0042006", "0042006", "0042007"]})
 assert cash_yn(_d).tolist() == ["Y", "N", "N"]

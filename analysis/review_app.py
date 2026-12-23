@@ -65,8 +65,10 @@ LABELS = json.loads(Path(__file__).with_name("column_labels.json").read_text(enc
 
 def label_of(name, col):
     """칸 한글 설명. 크롤링 칸은 이미 한글이라 공통 칸·'목록.' 조각만 설명."""
+    if name.startswith("final_"):
+        return FINAL_LABELS.get((name.removeprefix("final_"), col), "")
     name = base(name)
-    extra = {"check_needed": "확인 필요 (조건이 '기타'로만 있는 칸 이름, 2차 확인 이유)", "상시": "상시 (먼 날짜·0·날짜 아닌 값, 온통청년 2차는 신청기간 상시 코드)"}
+    extra = {"check_needed": "확인 필요 (조건이 '기타'로만 있는 칸 이름, 2차 확인 이유)", "상시": "상시 (먼 날짜·0·날짜 아닌 값 / 2차: 온통청년은 신청기간 상시 코드, 마이홈·채용은 공고 이름의 '상시'도 포함)"}
     if col in extra:
         return extra[col]
     if col.endswith("Nm") and (col[:-2] in pp2.CODES or col == "zipCdNm"):  # 2차가 만든 코드→한글 칸: jobCdNm ← jobCd
@@ -81,10 +83,15 @@ def label_of(name, col):
     return LABELS.get(name, {}).get(col, "")
 
 
+FINAL_LABELS = {(t, c): d.replace("''", "'") for t, c, d in re.findall(  # 최종(DB) 칸 설명은 schema.sql 의 COMMENT
+    r"COMMENT ON COLUMN (\w+)\.(\w+) IS '((?:[^']|'')*)'", Path(__file__).with_name("schema.sql").read_text(encoding="utf-8"))}
+
+
 def prep_frames():
-    """1차·2차 전처리 결과(data/prep, data/prep2). 목록 칸은 화면용 JSON 글자로."""
+    """1차·2차 전처리 결과(data/prep, data/prep2)와 DB에 넣는 최종 모양(data/final). 목록 칸은 화면용 JSON 글자로."""
     out = {}
-    for tag, f in [("prep", f) for f in sorted(pp.PREP.glob("*.parquet"))] + [("prep2", f) for f in sorted(pp2.PREP2.glob("*.parquet"))]:
+    final = sorted((bc.ROOT / "data" / "final").glob("*.parquet"))
+    for tag, f in [("prep", f) for f in sorted(pp.PREP.glob("*.parquet"))] + [("prep2", f) for f in sorted(pp2.PREP2.glob("*.parquet"))] + [("final", f) for f in final]:
         df = pd.read_parquet(f)
         for c in df.select_dtypes("bool").columns:  # 칸 요약(profile_col)이 참/거짓 칸을 못 다뤄서 Y/N 글자로
             df[c] = df[c].map({True: "Y", False: "N"})

@@ -53,7 +53,8 @@ assert mask("20261111005400114829") == "20261111005400114829"  # 긴 번호 안�
 
 def load_raw(src):
     rows = []
-    for f in sorted((RAW / src).glob("dt=*/page_*")):
+    days = sorted((RAW / src).glob("dt=*"))
+    for f in sorted(days[-1].glob("page_*")) if days else []:  # 가장 최근 수집본만 (섞으면 바뀐 내용 대신 옛 내용이 남음)
         rows += EXTRACT[src](json.loads(f.read_text(encoding="utf-8")))
     return rows
 
@@ -64,6 +65,8 @@ def to_frame(name, rows):
     for c in df.columns:  # 리스트·딕셔너리 칸은 JSON 문자열로 (parquet 저장용)
         if df[c].map(lambda v: isinstance(v, (list, dict))).any():
             df[c] = df[c].map(lambda v: json.dumps(v, ensure_ascii=False) if isinstance(v, (list, dict)) else v)
+        if df[c].map(lambda v: isinstance(v, (int, float))).any():  # 숫자 칸에 섞인 빈 글자는 빈 값으로 (섞이면 parquet 저장이 멈춤)
+            df[c] = df[c].replace("", None)
     df = df.drop_duplicates()
     cols = [c for c in KEY_COLS.get(name, ["id"]) if c in df.columns]
     # shortcut: 열쇠 칸이 없는 출처는 순번을 열쇠로 쓴다(원본 순서가 바뀌면 검토 결과가 어긋남) → 생기면 KEY_COLS에 추가

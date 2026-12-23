@@ -1,0 +1,224 @@
+"""data/prep2 → PostgreSQL. 표 구조는 schema.sql(ERD) 그대로.
+  - 처음 돌리면 schema.sql로 표 20개를 만든다 (item 표가 이미 있으면 건너뜀)
+  - 공고마다 item(공통 목록)에 한 줄, 출처별 상세 표에 한 줄. 둘은 item_id로 이어진다
+  - 상세 표 칸 이름은 API 이름을 snake_case로 (plcyNm → plcy_nm)
+  - 다시 돌리면 바뀐 행은 고치고, 이번 수집에 없는 공고는 지우지 않고 item.is_active = false
+
+사용: .env 에 DATABASE_URL 을 넣고 .venv/bin/python analysis/load.py
+     DB 없이 넣을 모양만 파일로: .venv/bin/python analysis/load.py --export  (→ data/final)
+"""
+import hashlib, json, os, re, sys
+import pandas as pd
+import build_clean as bc
+import preprocess2 as pp2
+
+HOUSE = """_key pblancId houseSn pblancNm sttusNm suplyInsttNm houseTyNm recruit_mode hsmpNm brtcNm signguNm fullAdres
+    sumSuplyCo rcritPblancDe beginDe endDe przwnerPresnatnDe refrnc url pcUrl mobileUrl"""
+TABLES = {  # 출처: (표 이름, 기본 키 칸, 넣을 칸)
+    "youthcenter_policy": ("policy", ["plcyNo"], """plcyNo plcyNm plcyExplnCn lclsfNm mclsfNm plcyKywdNm sprvsnInstCdNm lastMdfcnDt
+        plcySprtCn plcyPvsnMthdCdNm cashSprtYn sprtSclCnt
+        aplyPrdSeCdNm aplyYmd_start aplyYmd_end plcyAplyMthdCn srngMthdCn sbmsnDcmntCn aplyUrlAddr refUrlAddr1 refUrlAddr2
+        bizPrdBgngYmd bizPrdEndYmd bizPrdEtcCn
+        sprtTrgtMinAge sprtTrgtMaxAge mrgSttsCdNm earnCndSeCdNm earnMinAmt earnMaxAmt earnEtcCn plcyMajorCdNm jobCdNm schoolCdNm
+        sbizCdNm zipCdNm addAplyQlfcCndCn ptcpPrpTrgtCn etcMttrCn"""),
+    "public_recruit": ("recruit", ["recrutPblntSn"], """recrutPblntSn recrutPbancTtl instNm pbancBgngYmd pbancEndYmd ncsCdNmLst
+        hireTypeNmLst recrutSeNm workRgnNmLst acbgCondNmLst recrutNope replmprYn aplyQlfcCn disqlfcRsn prefCondCn prefCn
+        scrnprcdrMthdExpln srcUrl"""),
+    "work24_training": ("training", ["trprId", "trprDegr"], """trprId trprDegr title subTitle traStartDate traEndDate traMonths ncsLclsNm
+        trainTarget wkendNm courseMan realMan yardMan address telNo certificate titleLink subTitleLink"""),
+    "seoul_culture": ("culture_event", ["_key"], """_key TITLE CODENAME THEMECODE ORG_NAME GUNAME PLACE DATE_start DATE_end PRO_TIME
+        USE_TRGT IS_FREE USE_FEE PROGRAM ETC_DESC INQUIRY LAT LOT MAIN_IMG HMPG_ADDR ORG_LINK"""),
+    "myhome_rent": ("housing_rent", ["_key"], HOUSE + " suplyTyNm rentGtn_clean mtRntchrg_clean"),
+    "myhome_sale": ("housing_sale", ["_key"], HOUSE + " enty prtpay surlus"),
+}
+TYPES = {c: t for t, cols in {
+    "text[]": "lclsfNm mclsfNm plcyKywdNm plcyMajorCdNm jobCdNm schoolCdNm sbizCdNm zipCdNm ncsCdNmLst hireTypeNmLst workRgnNmLst acbgCondNmLst certificate",
+    "date": """lastMdfcnDt aplyYmd_start aplyYmd_end bizPrdBgngYmd bizPrdEndYmd pbancBgngYmd pbancEndYmd traStartDate traEndDate
+        DATE_start DATE_end rcritPblancDe beginDe endDe przwnerPresnatnDe""",
+    "bigint": """sprtSclCnt sprtTrgtMinAge sprtTrgtMaxAge earnMinAmt earnMaxAmt recrutPblntSn recrutNope trprDegr courseMan realMan yardMan
+        houseSn sumSuplyCo rentGtn_clean mtRntchrg_clean enty prtpay surlus""",
+    "double precision": "traMonths LAT LOT",
+}.items() for c in cols.split()}
+ZERO_IS_EMPTY = {"sprtSclCnt", "sprtTrgtMinAge", "sprtTrgtMaxAge", "earnMinAmt", "earnMaxAmt"}  # 온통청년은 '정하지 않음'을 0으로 준다
+
+
+def col_name(c):
+    return "source_key" if c == "_key" else re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", c).lower()
+
+
+SIDO = {"서울특별시": "서울", "부산광역시": "부산", "대구광역시": "대구", "인천광역시": "인천", "광주광역시": "광주", "대전광역시": "대전",
+        "울산광역시": "울산", "세종특별자치시": "세종", "경기도": "경기", "강원특별자치도": "강원", "강원도": "강원", "충청북도": "충북",
+        "충청남도": "충남", "전북특별자치도": "전북", "전라북도": "전북", "전라남도": "전남", "경상북도": "경북", "경상남도": "경남",
+        "제주특별자치도": "제주"}
+
+
+def lst(v):
+    return [] if v is None or isinstance(v, float) else [str(x) for x in v]
+
+
+def regions(src, r):
+    """(시도 목록, 구 목록). 시도는 짧은 이름(서울, 경기), 온통청년 '서울 전체'는 시도만, '전국'은 {전국}."""
+    sido, gu = [], []
+    if src == "youthcenter_policy":
+        for z in lst(r["zipCdNm"]):
+            if z == "전국":
+                sido.append(z)
+            elif z.endswith(" 전체"):
+                sido += z[:-3].split("·")
+            else:
+                s, _, g = z.partition(" ")
+                sido.append(s), g and gu.append(g)
+    elif src == "public_recruit":
+        sido = lst(r["workRgnNmLst"])
+    elif src == "work24_training":
+        parts = (first(r["address"]) or "").split()
+        sido, gu = parts[:1], parts[1:2]
+    elif src == "seoul_culture":
+        sido, gu = ["서울"], [r["GUNAME"]] if first(r["GUNAME"]) else []
+    else:
+        sido, gu = [SIDO.get(r["brtcNm"], r["brtcNm"])], [r["signguNm"]] if first(r["signguNm"]) else []
+    return list(dict.fromkeys(sido)), list(dict.fromkeys(gu))
+
+
+def first(*vs):
+    return next((v for v in vs if v is not None and not (isinstance(v, float) and pd.isna(v)) and v != ""), None)
+
+
+def join(*vs, sep=" · "):
+    return sep.join(str(v) for v in vs if first(v) is not None) or None
+
+
+ITEM = {  # 출처: (item.source, 분류, 원래 키 → item_id, 공통 칸을 만드는 함수)
+    "youthcenter_policy": ("policy", "정책", lambda r: r["plcyNo"], lambda r: dict(
+        title=r["plcyNm"], org=r["sprvsnInstCdNm"], summary=r["plcyExplnCn"],
+        age_min=convert("sprtTrgtMinAge", r["sprtTrgtMinAge"]), age_max=convert("sprtTrgtMaxAge", r["sprtTrgtMaxAge"]),
+        apply_start=r["aplyYmd_start"], apply_end=r["aplyYmd_end"], cash_yn=r["cashSprtYn"] == "Y",
+        url=first(r["aplyUrlAddr"], r["refUrlAddr1"]), tags=lst(r["lclsfNm"]) + lst(r["mclsfNm"]) + lst(r["plcyKywdNm"]))),
+    "public_recruit": ("recruit", "일자리", lambda r: str(r["recrutPblntSn"]), lambda r: dict(
+        title=r["recrutPbancTtl"], org=r["instNm"], summary=join(r["recrutSeNm"], ", ".join(lst(r["hireTypeNmLst"])) or None),
+        apply_start=r["pbancBgngYmd"], apply_end=r["pbancEndYmd"], url=r["srcUrl"],
+        tags=lst(r["ncsCdNmLst"]) + lst(r["hireTypeNmLst"]))),
+    "work24_training": ("training", "교육훈련", lambda r: f"{r['trprId']}-{r['trprDegr']}", lambda r: dict(  # 주소에 넣기 쉽게 | 대신 -
+        title=r["title"], org=r["subTitle"], summary=join(r["trainTarget"], r["wkendNm"]),
+        apply_start=r["traStartDate"], apply_end=r["traEndDate"], url=r["titleLink"],
+        tags=[t for t in (r["ncsLclsNm"], r["trainTarget"]) if first(t)])),
+    "seoul_culture": ("culture", "문화", lambda r: r["_key"], lambda r: dict(
+        title=r["TITLE"], org=r["ORG_NAME"], summary=join(r["CODENAME"], r["PLACE"], r["IS_FREE"]),
+        apply_start=r["DATE_start"], apply_end=r["DATE_end"], url=first(r["HMPG_ADDR"], r["ORG_LINK"]),
+        tags=[t for t in (r["CODENAME"], r["THEMECODE"], r["IS_FREE"]) if first(t)])),
+    "myhome_rent": ("housing_rent", "주거", lambda r: r["_key"], None),
+    "myhome_sale": ("housing_sale", "주거", lambda r: r["_key"], None),
+}
+HOUSE_ITEM = lambda r: dict(  # noqa: E731  임대·분양 공통
+    title=r["pblancNm"], org=r["suplyInsttNm"], summary=join(r["houseTyNm"], r["hsmpNm"], r["sttusNm"]),
+    apply_start=r["beginDe"], apply_end=r["endDe"], url=first(r["url"], r["pcUrl"]),
+    tags=[t for t in (r["houseTyNm"], r["recruit_mode"]) if first(t)])
+ITEM_COLS = ["item_id", "source", "category", "title", "org", "summary", "region_sido", "region_gu", "age_min", "age_max",
+             "apply_start", "apply_end", "always_open", "cash_yn", "url", "tags", "content_hash"]
+
+
+def item_id(source, key):
+    """item_id는 80자까지. 문화행사·주거는 원래 키가 길어서(제목|날짜|장소) 짧은 해시로 바꾼다. 원래 키는 상세 표 source_key에 남는다."""
+    if source in ("policy", "recruit", "training"):
+        return f"{source}:{key}"
+    return f"{source}:{hashlib.sha1(str(key).encode()).hexdigest()[:16]}"
+
+
+def convert(c, v):
+    t = TYPES.get(c, "text")
+    if t == "text[]":
+        return None if v is None or isinstance(v, float) else [str(x) for x in v]
+    if pd.isna(v):
+        return None
+    if t == "bigint":
+        return None if c in ZERO_IS_EMPTY and int(v) == 0 else int(v)
+    if t == "double precision":  # 좌표에 '37.57~2', '75.69°W' 같은 값이 섞여 있음. 앞의 것만 살린다
+        m = re.fullmatch(r"(-?\d+(?:\.\d+)?)(?:~\d+)?", str(v))
+        return float(m[1]) if m else None
+    return str(v)
+
+
+def upsert(table, names, pk):
+    return (f"INSERT INTO {table} ({', '.join(names)}) VALUES ({', '.join(['%s'] * len(names))}) ON CONFLICT ({pk}) DO UPDATE SET "
+            + ", ".join(f"{n} = excluded.{n}" for n in names if n != pk))
+
+
+def statements(src):
+    """(item 넣기 문장, item 행들, 상세 표 넣기 문장, 상세 표 행들)"""
+    table, _, cols = TABLES[src]
+    cols = cols.split()
+    source, category, key, common = ITEM[src]
+    common = common or HOUSE_ITEM
+    df = pd.read_parquet(pp2.PREP2 / f"{src}.parquet")
+    items, details = [], []
+    for r in df.to_dict("records"):
+        iid = item_id(source, key(r))
+        detail = tuple(convert(c, r[c]) for c in cols)
+        sido, gu = regions(src, r)
+        it = {"item_id": iid, "source": source, "category": category, "region_sido": sido, "region_gu": gu,
+              "always_open": r.get("상시") is True, "cash_yn": None, "age_min": None, "age_max": None, **common(r),
+              "content_hash": hashlib.sha256(json.dumps(detail, default=str, ensure_ascii=False).encode()).hexdigest()}
+        it = {k: None if isinstance(v, float) and pd.isna(v) else v for k, v in it.items()}
+        for c in ("apply_start", "apply_end"):  # 날짜 칸은 convert로 NaT/NaN → None
+            it[c] = convert("beginDe", it[c])
+        it["title"] = it["title"] or "(제목 없음)"
+        items.append(tuple(it[c] for c in ITEM_COLS))
+        details.append((iid, *detail))
+    names = ["item_id"] + [col_name(c) for c in cols]
+    return (upsert("item", ITEM_COLS, "item_id") + ", is_active = true, updated_at = now()", items,
+            upsert(table, names, "item_id"), details)
+
+
+assert [col_name(c) for c in ("plcyNm", "aplyYmd_start", "ORG_NAME", "refUrlAddr1", "_key")] == ["plcy_nm", "aply_ymd_start", "org_name", "ref_url_addr1", "source_key"]
+assert convert("LAT", "37.57~2") == 37.57 and convert("LOT", "75.6917°W") is None and convert("sprtTrgtMaxAge", "0") is None and convert("prtpay", 0) == 0
+assert regions("youthcenter_policy", {"zipCdNm": ["서울 전체", "경기 수원시", "광주·전남 전체"]}) == (["서울", "경기", "광주", "전남"], ["수원시"])
+assert regions("youthcenter_policy", {"zipCdNm": ["전국"]}) == (["전국"], [])
+assert regions("myhome_rent", {"brtcNm": "경기도", "signguNm": "양산시"}) == (["경기"], ["양산시"])
+assert item_id("policy", "2026") == "policy:2026" and len(item_id("culture", "x" * 300)) == len("culture:") + 16
+
+
+FINAL = bc.ROOT / "data" / "final"
+
+
+def export():
+    """DB에 넣는 행 그대로 data/final/<표>.parquet 로 저장 (검토 화면 '최종' 묶음, 팀 공유용). DB 접속 없이 돈다."""
+    FINAL.mkdir(parents=True, exist_ok=True)
+    items = []
+    for src, (table, _, cols) in TABLES.items():
+        _, it, _, det = statements(src)
+        items += it
+        df = pd.DataFrame(det, columns=["item_id"] + [col_name(c) for c in cols.split()])
+        df.insert(0, "_key", df["item_id"])
+        df.to_parquet(FINAL / f"{table}.parquet")
+    df = pd.DataFrame(items, columns=ITEM_COLS)
+    df.insert(0, "_key", df["item_id"])
+    df.to_parquet(FINAL / "item.parquet")
+    print(f"data/final: item {len(items)}행 + 상세 표 {len(TABLES)}개")
+
+
+def main():
+    if "--export" in sys.argv:
+        return export()
+    import psycopg
+    sys.path.insert(0, str(bc.ROOT))
+    import app.config  # noqa: F401  (.env 로드)
+    with psycopg.connect(os.environ["DATABASE_URL"]) as db, db.cursor() as cur:  # 하나라도 실패하면 전부 되돌린다
+        if cur.execute("SELECT to_regclass('public.item')").fetchone()[0] is None:
+            cur.execute(bc.Path(__file__).with_name("schema.sql").read_text(encoding="utf-8"))
+            print("schema.sql로 표를 만들었음")
+        for src, (table, *_) in TABLES.items():
+            item_sql, items, detail_sql, details = statements(src)
+            if not items:
+                raise SystemExit(f"{src}: 0행이라 멈춤")
+            source = ITEM[src][0]
+            cur.execute("UPDATE item SET is_active = false WHERE source = %s", (source,))
+            cur.executemany(item_sql, items)
+            cur.executemany(detail_sql, details)
+            n = cur.execute("SELECT count(*) FROM item WHERE source = %s AND is_active", (source,)).fetchone()[0]
+            if n != len(items):  # 키가 겹치면 여기서 걸린다
+                raise SystemExit(f"{table}: 파일 {len(items)}행, DB {n}행이라 되돌림")
+            print(f"{table:14s} {n:5d}행")
+
+
+if __name__ == "__main__":
+    main()
