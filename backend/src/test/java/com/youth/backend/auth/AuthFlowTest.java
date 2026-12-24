@@ -9,6 +9,8 @@ import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -23,7 +25,15 @@ class AuthFlowTest {
     @Autowired MockMvc mvc;
 
     static final String SIGNUP = """
-            {"email":"Flow-Test@Example.com","password":"password123","nickname":"흐름"}""";
+            {"email":"Flow-Test@Example.com","password":"Password123","nickname":"흐름"}""";
+
+    @Test
+    void 비밀번호는_4종류_중_3가지_이상() {
+        for (String ok : new String[]{"Password123", "Password!!", "password1!", "PASSWORD1!", "Password1!", "Aa1" + "a".repeat(69)})
+            assertTrue(ok.matches(AuthDtos.PASSWORD_RULE), ok);
+        for (String bad : new String[]{"", "password", "password123", "PASSWORD!!", "12345678!", "Pass12!", "Pass word1", "Aa1" + "a".repeat(70)})
+            assertFalse(bad.matches(AuthDtos.PASSWORD_RULE), bad);
+    }
 
     @Test
     void 가입_로그인_내정보_로그아웃() throws Exception {
@@ -50,10 +60,17 @@ class AuthFlowTest {
                         .content(SIGNUP.replace("Flow-Test@Example.com", "abc")))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("이메일 형식이 아니에요."));
 
+        // 비밀번호 규칙에 안 맞음 → 400 (한글 25자 이상은 예전에 500이 났음)
+        for (String bad : new String[]{"password123", "Aa1!", "Aa1!" + "가".repeat(25)}) {
+            mvc.perform(post("/api/auth/signup").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                            .content(SIGNUP.replace("Password123", bad)))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_INPUT"));
+        }
+
         // 비밀번호 틀림 / 없는 이메일 → 둘 다 같은 오류
         for (String body : new String[]{
                 "{\"email\":\"flow-test@example.com\",\"password\":\"wrong-pass\"}",
-                "{\"email\":\"nobody@example.com\",\"password\":\"password123\"}"}) {
+                "{\"email\":\"nobody@example.com\",\"password\":\"Password123\"}"}) {
             mvc.perform(post("/api/auth/login").with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body))
                     .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("LOGIN_FAILED"));
         }
@@ -61,7 +78,7 @@ class AuthFlowTest {
         // 로그인 성공 → 세션(손목밴드)
         MockHttpSession session = (MockHttpSession) mvc.perform(post("/api/auth/login").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"FLOW-TEST@example.com\",\"password\":\"password123\"}"))
+                        .content("{\"email\":\"FLOW-TEST@example.com\",\"password\":\"Password123\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.nickname").value("흐름"))
                 .andReturn().getRequest().getSession(false);
 
