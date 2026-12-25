@@ -21,6 +21,7 @@ SECTIONS = {
 # 원본 주소 → 로컬 페이지
 ROUTES = [
     (r"^/mainA?\.do", "/index.html"),
+    (r"^/userSeoulLogin\.do", "/userSeoulLogin.do"),  # 서버(app/routes/proxy.py)가 우리 로그인 화면으로 보냄
     (r"^/infoData/plcyInfo/(list|ctList)\.do", "/policy/list_1.html"),
     (r"^/infoData/plcyInfo/guList\.do", "/gu/list_1.html"),
     (r"^/infoData/youthPlcyInfo/(list|list1)\.do", "/central/list_1.html"),
@@ -302,7 +303,10 @@ def multiline(s, el, text, para=False):
 
 
 def build_main():
-    finish(page("main"), WEB / "index.html")
+    s = page("main")
+    # 몽땅 비서 캐릭터·채팅창 (frontend/ai). module: 홈의 $(jQuery)와 이름이 안 겹치게. / 없는 주소: finish가 원본 주소로 안 바꾸게
+    s.body.append(s.new_tag("script", type="module", src="ai/secretary.js"))
+    finish(s, WEB / "index.html")
 
 
 if __name__ == "__main__":

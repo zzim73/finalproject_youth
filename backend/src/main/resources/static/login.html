@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>로그인 · 청년몽땅 AI</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #fff; color: #333; font-family: Pretendard, "Noto Sans KR", "Apple SD Gothic Neo", sans-serif; }
+  main { width: min(500px, 90vw); padding: 32px 0; text-align: center; }
+  #start, #home { max-width: 400px; margin: 0 auto; }
+  .face { width: 83px; height: 83px; border-radius: 50%; }
+  h1 { margin: 16px 0 8px; font-size: 23px; line-height: 27px; font-weight: 600; letter-spacing: -1px; }
+  h1 b { color: #4a63d9; font-weight: 600; }
+  .sub { margin: 0 0 34px; color: #757575; font-size: 13px; }
+  button, .btn { box-sizing: border-box; position: relative; display: block; width: 100%; margin-bottom: 9px; padding: 13px; border: 1px solid transparent; border-radius: 10px; background: #4a63d9; color: #fff; font-family: inherit; font-size: 14px; font-weight: 500; line-height: 18px; text-decoration: none; cursor: pointer; }
+  button:disabled { opacity: .6; cursor: default; }
+  button svg, button i { position: absolute; left: 21px; top: 50%; width: 16px; transform: translateY(-50%); font: 700 15px/1 Arial, sans-serif; }
+  .kakao { background: #fae54d; color: #191919; }
+  .naver { background: #5bc467; }
+  .google { background: #fff; border-color: #ddd; color: #333; }
+  .google i { color: #4a80ec; }
+  .outline { background: #fff; border-color: #d5dcf5; color: #4a63d9; }
+  .outline small { color: #757575; font-size: 11px; }
+  .badge { position: absolute; right: 13px; top: -8px; padding: 1px 8px; border-radius: 8px; background: #4a63d9; color: #fff; font-size: 9px; line-height: 13px; }
+  .or { display: flex; align-items: center; gap: 11px; margin: 20px 0 14px; color: #757575; font-size: 11px; }
+  .or::before, .or::after { content: ""; flex: 1; height: 1px; background: #eee; }
+  .terms { margin: 22px 0 0; color: #757575; font-size: 10px; line-height: 18px; }
+  .terms button { display: inline; width: auto; margin: 0; padding: 0; border: 0; background: none; color: inherit; font-size: inherit; line-height: inherit; text-decoration: underline; }
+  /* 이메일 화면: 로고 → 상자(입력칸·버튼) → 글자 링크 → 동그란 SNS 버튼 */
+  #form { font-size: 15px; }
+  #form button { width: auto; margin: 0; padding: 0; border: 0; background: none; color: #424242; font-size: inherit; font-weight: 400; }
+  #form #logo { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 0 auto 36px; color: #222; font-size: 30px; font-weight: 800; line-height: 44px; letter-spacing: -1.6px; }
+  #logo img { width: 44px; height: 44px; border-radius: 50%; }
+  .box { padding: 48px 50px; border: 1px solid #e2e2e2; border-radius: 20px; }
+  .box input { box-sizing: border-box; display: block; width: 100%; height: 56px; margin: 0 0 16px; padding: 0 16px; border: 1px solid #d0d0d0; border-radius: 8px; background: #fff; color: #141414; font: inherit; font-size: 17px; }
+  .box input::placeholder { color: #757575; font-size: 16px; }
+  .box input:focus { outline: none; border-color: #4a63d9; box-shadow: inset 0 0 0 1px #4a63d9; }
+  .rule { margin: -6px 0 0; color: #757575; font-size: 13px; text-align: left; }
+  #form #submit { width: 100%; height: 56px; margin-top: 24px; border-radius: 8px; background: #4a63d9; color: #fff; font-size: 17px; font-weight: 600; }
+  #form #submit:hover { background: #3d54c4; }
+  .links { display: flex; justify-content: center; gap: 28px; margin: 24px 0 0; }
+  .links a { color: #424242; line-height: 18px; text-decoration: none; }
+  .links a:hover, .links button:hover { text-decoration: underline; }
+  .sns { margin: 36px 0 0; color: #757575; font-size: 14px; }
+  .round { display: flex; justify-content: center; gap: 24px; margin: 14px 0; }
+  #form .round button { width: 52px; height: 52px; border-radius: 50%; }
+  #form .round .kakao { background: #fae54d; color: #191919; }
+  #form .round .naver { background: #5bc467; color: #fff; }
+  #form .round .google { border: 1px solid #ddd; background: #fff; }
+  #form .round svg, #form .round i { left: 50%; width: 24px; transform: translate(-50%, -50%); font-size: 21px; }
+  @media (max-width: 560px) { .box { padding: 0; border: 0; } }
+  button:focus-visible, .btn:focus-visible { outline: 2px solid #4a63d9; outline-offset: 2px; }
+  #error, [role=status] { margin: 0; font-size: 13px; line-height: 18px; }
+  [role=status] { min-height: 18px; }
+  #error:not(:empty) { margin-top: 10px; color: #d92d20; font-size: 14px; text-align: left; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <section id="start" hidden>
+    <img class="face" src="ai.gif" alt="청년몽땅 AI 캐릭터">
+    <h1>나에게 딱 맞는 <b>청년정책</b>,<br>로그인하고 이어서 찾아요</h1>
+    <p class="sub">쓰던 SNS 계정으로 3초 만에 시작할 수 있어요.</p>
+    <!-- shortcut: 소셜 로그인은 모양만, Spring에 카카오·네이버·Google 로그인을 붙일 때 연결 -->
+    <button type="button" class="kakao" data-soon="카카오 로그인은"><svg viewBox="0 0 16 15" fill="currentColor" aria-hidden="true"><path d="M8 0C3.6 0 0 2.8 0 6.3c0 2.2 1.500 4.200 3.700 5.300L1.500 15l4.800-2.600c.6.100 1.100.100 1.700.100 4.400 0 8-2.800 8-6.200S12.400 0 8 0z"/></svg>카카오로 시작하기</button>
+    <button type="button" class="naver" data-soon="네이버 로그인은"><i aria-hidden="true">N</i>네이버로 시작하기</button>
+    <button type="button" class="google" data-soon="Google 로그인은"><i aria-hidden="true">G</i>Google로 시작하기</button>
+    <div class="or">또는</div>
+    <button type="button" class="outline" id="byEmail">이메일로 시작하기<span class="badge" id="recent" hidden>최근 로그인</span></button>
+    <!-- shortcut: 내 컴퓨터의 Python 채팅 주소, 배포하면 바꿈 -->
+    <a class="btn outline" href="http://localhost:8000/ai/">로그인 없이 둘러보기 <small>(대화는 이 기기에만 저장)</small></a>
+    <p id="notice" role="status"></p>
+    <p class="terms">시작하면 <button type="button" data-soon="이용약관은">이용약관</button>과 <button type="button" data-soon="개인정보 처리방침은">개인정보 처리방침</button>에 동의한 것으로 봐요.<br>처음 로그인하면 나이·거주 구를 물어봐요 (맞춤 추천용, 언제든 수정 가능).</p>
+  </section>
+
+  <form id="form" hidden>
+    <button id="logo" type="button" title="처음 화면으로"><img src="ai.gif" alt="">청년몽땅 AI</button>
+    <div class="box">
+      <input class="signup" name="nickname" autocomplete="nickname" maxlength="50" placeholder="닉네임" aria-label="닉네임" hidden>
+      <input name="email" type="email" autocomplete="username" maxlength="255" placeholder="이메일" aria-label="이메일" required>
+      <input name="password" type="password" autocomplete="current-password" placeholder="비밀번호" aria-label="비밀번호" required>
+      <p class="rule signup" hidden>영어 대문자·소문자·숫자·특수문자 중 3가지 이상, 8자 이상</p>
+      <p id="error" role="alert"></p>
+      <button id="submit"></button>
+      <div class="links">
+        <button id="toggle" type="button"></button>
+        <a href="http://localhost:8000/ai/">로그인 없이 둘러보기</a>
+      </div>
+    </div>
+    <p class="sns">SNS 계정으로 간편 로그인/회원가입</p>
+    <div class="round">
+      <button type="button" class="kakao" aria-label="카카오로 시작하기" data-soon="카카오 로그인은"><svg viewBox="0 0 16 15" fill="currentColor" aria-hidden="true"><path d="M8 0C3.6 0 0 2.8 0 6.3c0 2.2 1.500 4.200 3.700 5.300L1.500 15l4.800-2.600c.6.100 1.100.100 1.700.100 4.400 0 8-2.800 8-6.200S12.400 0 8 0z"/></svg></button>
+      <button type="button" class="naver" aria-label="네이버로 시작하기" data-soon="네이버 로그인은"><i aria-hidden="true">N</i></button>
+      <button type="button" class="google" aria-label="Google로 시작하기" data-soon="Google 로그인은"><i aria-hidden="true">G</i></button>
+    </div>
+    <p role="status"></p>
+  </form>
+
+  <section id="home" hidden>
+    <img class="face" src="ai.gif" alt="청년몽땅 AI 캐릭터">
+    <h1><span id="nickname"></span>님, 안녕하세요!</h1>
+    <p class="sub" id="profile"></p>
+    <a class="btn" href="http://localhost:8000/">홈으로 가기</a>
+    <button id="logout" type="button" class="outline">로그아웃</button>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const form = $('form');
+let signup = false;
+// shortcut: 내 컴퓨터의 홈 화면 주소, 배포하면 바꿈
+const HOME = 'http://localhost:8000/';
+
+// 모든 요청은 여기로: GET이 아니면 암호 쪽지(CSRF)를 헤더에 붙이고, 실패하면 서버의 안내문을 오류로 던진다
+async function api(method, url, body) {
+  const headers = {};
+  if (body) headers['Content-Type'] = 'application/json';
+  if (method !== 'GET') headers['X-XSRF-TOKEN'] = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/)?.[1] ?? '';
+  let res;
+  try {
+    res = await fetch(url, { method, headers, body: body && JSON.stringify(body) });
+  } catch {
+    throw new Error('서버에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.');
+  }
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw Object.assign(new Error(data?.message ?? '문제가 생겼어요. 잠시 후 다시 시도해 주세요.'), { code: data?.code });
+  return data;
+}
+
+function setMode(isSignup) {
+  signup = isSignup;
+  $('submit').textContent = signup ? '회원가입' : '로그인';
+  $('toggle').textContent = signup ? '이미 회원이에요' : '회원가입';
+  document.querySelectorAll('.signup').forEach(el => el.hidden = !signup);
+  form.nickname.required = signup;
+  form.password.autocomplete = signup ? 'new-password' : 'current-password';
+  $('error').textContent = '';
+}
+
+function view(id) {
+  for (const v of ['start', 'form', 'home']) $(v).hidden = v !== id;
+  $('recent').hidden = !localStorage.getItem('emailLogin'); // 이 기기에서 이메일로 로그인한 적이 있을 때만
+}
+
+// 손목밴드가 있으면 인사 화면, 없으면 시작 화면
+async function show() {
+  $('notice').textContent = '';
+  try {
+    const me = await api('GET', '/api/me');
+    $('nickname').textContent = me.nickname;
+    $('profile').textContent = me.hasProfile ? '프로필이 등록돼 있어요.' : '아직 프로필이 없어요.';
+    view('home');
+  } catch (e) {
+    if (e.code !== 'LOGIN_REQUIRED') $('notice').textContent = e.message;
+    view('start');
+  }
+}
+
+form.addEventListener('submit', async e => {
+  e.preventDefault();
+  $('submit').disabled = true;
+  $('error').textContent = '';
+  const { email, password, nickname } = Object.fromEntries(new FormData(form));
+  try {
+    if (signup) {
+      await api('POST', '/api/auth/signup', { email, password, nickname });
+      setMode(false); // 가입은 끝났으니, 아래 로그인이 실패해도 다시 가입하지 않게
+    }
+    await api('POST', '/api/auth/login', { email, password });
+    localStorage.setItem('emailLogin', '1');
+    location.href = HOME;
+  } catch (err) {
+    $('error').textContent = err.message;
+  } finally {
+    $('submit').disabled = false;
+  }
+});
+
+$('toggle').addEventListener('click', () => setMode(!signup));
+$('byEmail').addEventListener('click', () => { setMode(false); view('form'); form.email.focus(); });
+$('logo').addEventListener('click', () => view('start'));
+document.querySelectorAll('[data-soon]').forEach(b => b.addEventListener('click', () => {
+  b.closest('section, form').querySelector('[role=status]').textContent = b.dataset.soon + ' 아직 준비 중이에요.';
+}));
+$('logout').addEventListener('click', async () => {
+  try { await api('POST', '/api/auth/logout'); } catch (e) { alert(e.message); }
+  show();
+});
+show();
+</script>
+</body>
+</html>

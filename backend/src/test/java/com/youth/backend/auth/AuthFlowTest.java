@@ -13,7 +13,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -36,7 +38,22 @@ class AuthFlowTest {
     }
 
     @Test
+    void 홈_화면에서_온_요청만_받아_줌() throws Exception {
+        mvc.perform(options("/api/assistant/messages").header("Origin", "http://localhost:8000")
+                        .header("Access-Control-Request-Method", "POST")
+                        .header("Access-Control-Request-Headers", "content-type,x-xsrf-token"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Access-Control-Allow-Origin", "http://localhost:8000"))
+                .andExpect(header().string("Access-Control-Allow-Credentials", "true"));
+        mvc.perform(get("/api/me").header("Origin", "http://evil.example")).andExpect(status().isForbidden());
+    }
+
+    @Test
     void 가입_로그인_내정보_로그아웃() throws Exception {
+        // 로그인 화면은 로그인 전에도 열림
+        mvc.perform(get("/login.html")).andExpect(status().isOk());
+        mvc.perform(get("/ai.gif")).andExpect(status().isOk());
+
         // 로그인 전에는 내 정보 못 봄
         mvc.perform(get("/api/me")).andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("LOGIN_REQUIRED"));

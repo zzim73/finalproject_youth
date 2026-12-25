@@ -1,10 +1,18 @@
 """로컬에 없는 원본 사이트 API(*.do: 메인 슬라이더·캘린더 등)를 원본 서버로 전달"""
 import requests
 from fastapi import APIRouter, Request, Response
+from fastapi.responses import RedirectResponse
 
 from ..config import ORIGIN
 
 router = APIRouter()
+
+
+@router.get("/userSeoulLogin.do", include_in_schema=False)
+def login():
+    """목업의 로그인 버튼 → 우리 로그인 화면 (아래 proxy보다 먼저 있어야 함)"""
+    # shortcut: 내 컴퓨터의 Spring 주소, 배포하면 바꿈
+    return RedirectResponse("http://localhost:8080/login.html", 302)
 
 
 @router.api_route("/{path:path}.do", methods=["GET", "POST"], include_in_schema=False)
