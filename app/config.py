@@ -21,3 +21,4 @@ def _load_env(path: Path) -> None:
 _load_env(ROOT / ".env")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 OPENAI_MODEL = os.getenv("OPENAI_MODEL")
+AI_INTERNAL_KEY = os.getenv("AI_INTERNAL_KEY")
