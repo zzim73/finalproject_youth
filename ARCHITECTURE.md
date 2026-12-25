@@ -39,14 +39,15 @@ analysis/     데이터: 수집 → 정제 → 1차·2차 전처리 → DB 적�
   pipeline.py     위 과정을 한 번에
   schema.sql      ERD 표 20개 생성
   review_app.py   검토 화면 서버 (review_ui.html)
-app/          Python 서버 (FastAPI): 지금은 채팅과 목업 화면 연결
-frontend/ai/  AI 채팅 화면                       → /ai/
+app/          Python 서버 (FastAPI): 채팅, 비서 답하기, 목업 화면 연결
+backend/      Spring 서버: 로그인·공고·프로필·비서 API, 로그인 화면(static/login.html)
+frontend/ai/  AI 채팅 화면 → /ai/ , 홈의 몽땅 비서(secretary.js)
 crawler/      목업 화면(site/)을 만드는 수집·복제 스크립트
 data/         데이터 (git 제외, 팀원에게 따로 전달)
 site/         원본 사이트 복제본 (git 제외, 자동 생성) → /
 ```
 
-Spring 백엔드(`backend/`)는 만드는 중이라 아직 저장소에 없다.
+화면은 Spring에 부탁하고, AI가 필요하면 Spring이 Python에 전달한다. 저장은 Spring만 한다.
 
 ## 원칙
 - `.env` 키는 서버에서만 읽고 브라우저로 보내지 않는다.

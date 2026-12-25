@@ -10,6 +10,7 @@
 ```
 analysis/     ★ 데이터 수집·전처리·DB 적재·검토 화면
 app/          FastAPI 서버 (main.py, routes/)
+backend/      Spring 서버 (로그인·공고·프로필·비서 API, 로그인 화면)
 frontend/ai/  ★ 청년몽땅 AI 채팅 화면 (직접 수정하는 곳)  → /ai/
 crawler/      목업 화면용 수집·복제 스크립트 + templates/
 data/         데이터                (git 제외, 팀원에게 따로 받기)
@@ -29,6 +30,19 @@ pip install -r requirements.txt            # 패키지 설치
 ```
 
 `cp .env.example .env` 후 `OPENAI_API_KEY`, `OPENAI_MODEL`을 채운다. 데이터 수집·적재에는 API 키들과 `DATABASE_URL`도 필요하다.
+
+Spring 서버는 다른 터미널에서 켠다. 로그인과 홈의 몽땅 비서는 두 서버가 모두 켜져 있어야 된다.
+
+```bash
+cd backend && ./gradlew bootRun                         # http://localhost:8080 , 로그인: /login.html
+```
+
+- JDK 21이 필요하다. `.env`에 `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `AI_INTERNAL_KEY`를 채운다.
+- DB(AWS RDS)는 등록된 IP에서만 연결된다. 시간 초과가 나면 IP 등록부터 확인한다.
+- 화면은 `localhost`로 연다 (`127.0.0.1`로 열면 로그인이 안 이어진다).
+- 예전에 만든 `site/`가 있으면 `build_site.py`를 다시 돌려야 홈에 비서와 새 로그인 연결이 나온다.
+- 시험: `cd backend && ./gradlew test` (공용 DB에 연결하고, 시험이 끝나면 되돌린다)
+
 데이터를 새로 모을 때만: `.venv/bin/python crawler/crawl.py` (약 1시간, 중단 후 재실행 시 이어받기)
 
 ## 데이터 처리 (`analysis/`)
