@@ -14,6 +14,7 @@ log = logging.getLogger(__name__)
 RRN = re.compile(r"(?<!\d)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\s*[-–]?\s*[1-8]\d{6}(?!\d)")
 ACCOUNT = re.compile(r"((?:계좌|통장)\s*(?:번호)?\s*[:：]?\s*(?:[가-힣]{2,6}(?:은행|뱅크)?\s*)?)\d[\d-]{8,18}\d")
 PHONE = re.compile(r"(?<!\d)01[016789][-.\s)]?\d{3,4}[-.\s]?\d{4}(?!\d)")
+LANDLINE = re.compile(r"(?<!\d)0(?:2|[3-6]\d|70)[-.\s)]\s?\d{3,4}[-.\s]\d{4}(?!\d)")
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 
 
@@ -33,6 +34,11 @@ def mask(text: str) -> str:
     text = ACCOUNT.sub(r"\1[계좌번호 가림]", text)
     text = PHONE.sub("[연락처 가림]", text)
     return EMAIL.sub("[이메일 가림]", text)
+
+
+def mask_landline(text: str) -> str:
+    """사용자 답변에만 쓴다. 공고문에 적힌 기관 전화번호까지 가리면 원문 대조가 어긋난다"""
+    return LANDLINE.sub("[연락처 가림]", text)
 
 
 @cache

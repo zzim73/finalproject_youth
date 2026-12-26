@@ -1,10 +1,15 @@
-"""POST /internal/ai/forms/parse : 문서 작성 스레드 창구. 화면이 아니라 Spring만 부른다"""
+"""문서 작성 스레드 창구. 화면이 아니라 Spring만 부른다
+
+POST /internal/ai/forms/parse : 양식 읽기
+POST /internal/ai/questions   : 서술 칸 질문 만들기
+POST /internal/ai/drafts      : 초안과 검토, 또는 추가 질문
+"""
 import hmac
 
 from fastapi import APIRouter, Depends, Header, HTTPException, UploadFile
 
 from .. import config
-from ..threads import forms
+from ..threads import drafts, forms
 from ..threads.extract import FormError
 from ..threads.llm import LlmError
 
@@ -28,3 +33,19 @@ def parse_forms(files: list[UploadFile]) -> forms.ParsedForm:
         raise HTTPException(STATUS[e.code], {"code": e.code, "message": e.message}) from None
     except LlmError:
         raise HTTPException(502, {"code": "AI_FAILED", "message": "양식을 정리하지 못했어요. 다시 시도해 주세요."}) from None
+
+
+@router.post("/questions")
+def make_questions(body: drafts.QuestionRequest) -> drafts.QuestionResult:
+    try:
+        return drafts.make_questions(body)
+    except LlmError:
+        raise HTTPException(502, {"code": "AI_FAILED", "message": "질문을 만들지 못했어요. 다시 시도해 주세요."}) from None
+
+
+@router.post("/drafts")
+def make_drafts(body: drafts.DraftRequest) -> drafts.DraftResult:
+    try:
+        return drafts.make_drafts(body)
+    except LlmError:
+        raise HTTPException(502, {"code": "AI_FAILED", "message": "초안을 쓰지 못했어요. 다시 시도해 주세요."}) from None

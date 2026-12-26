@@ -1,0 +1,118 @@
+"""질문과 초안 시험. LLM은 부르지 않는다. 실행: python -m unittest discover tests"""
+import unittest
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from app import config
+from app.main import app
+from app.threads import drafts, llm
+
+KEY = {"X-Internal-Key": "test-key"}
+USAGE = llm.Usage(model="m", inputTokens=10, outputTokens=1, latencyMs=5)
+NOTICE = dict(title="공고", purpose=None, applyStart=None, applyEnd=None, applyMethods=[], docsStart=None, docsEnd=None)
+
+
+def field(id, **more):
+    return dict(fieldId=id, form="신청서", section=None, label="신청 사유", kind="서술", fillBy="AI", maxLength=None,
+                lengthGuide=None, guide=None, when="항상", condition=None, notes=[]) | more
+
+
+def ask_for(*ids):
+    return drafts.Questions(질문들=[drafts.질문(칸=i, 칸이_묻는_것="", 질문=f"{i} 질문", 예시="예: 예시") for i in ids])
+
+
+def text(**by):
+    return drafts.Draft(초안=[drafts.글(칸=i, 핵심="", 글=t) for i, t in by.items()])
+
+
+def checked(**bad):
+    return drafts.Review(검토=[drafts.확인(칸=i, 지어낸_내용=b, 빠진_답=[], 고칠_점=[]) for i, b in bad.items()])
+
+
+class DraftsTest(unittest.TestCase):
+    def setUp(self):
+        p = patch.object(config, "AI_INTERNAL_KEY", "test-key")
+        p.start()
+        self.addCleanup(p.stop)
+        self.web = TestClient(app)
+
+    def send(self, path, replies, headers=KEY, **body):
+        body = dict(notice=NOTICE, fields=[field("f1")]) | body
+        with patch.object(llm, "ask", side_effect=[r if isinstance(r, Exception) else (r, USAGE) for r in replies]) as self.ask:
+            return self.web.post("/internal/ai" + path, json=body, headers=headers)
+
+    def draft(self, replies, answer="월세가 부담됩니다", **body):
+        body.setdefault("answers", [dict(fieldId="f1", question="이유는?", answer=answer)])
+        r = self.send("/drafts", replies, **body)
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def test_비밀값이_틀리면_막는다(self):
+        for path in ("/questions", "/drafts"):
+            self.assertEqual(self.send(path, [], headers={}, answers=[]).status_code, 401)
+
+    def test_질문은_칸마다_최대_3개이고_없는_칸은_기본_질문(self):
+        r = self.send("/questions", [ask_for("f1", "f1", "f1", "f1", "f9")],
+                      fields=[field("f1"), field("f2"), field("f3", fillBy="USER")])
+        self.assertEqual([q["fieldId"] for q in r.json()["questions"]], ["f1", "f1", "f1", "f2"])
+        self.assertEqual(r.json()["questions"][0]["example"], "예시")
+
+    def test_서술_칸이_없으면_LLM을_부르지_않는다(self):
+        r = self.send("/questions", [], fields=[field("f1", fillBy="USER")])
+        self.assertEqual(r.json()["questions"], [])
+        self.assertEqual(self.draft([], fields=[field("f1", fillBy="USER")])["sections"], [])
+
+    def test_답이_부족하면_초안_대신_추가_질문(self):
+        out = self.draft([ask_for("f1", "f1", "f1", "f1")])
+        self.assertEqual((len(out["questions"]), out["sections"]), (3, []))
+
+    def test_이미_물었으면_다시_묻지_않는다(self):
+        out = self.draft([text(f1="글입니다."), checked(f1=[])], asked=True)
+        self.assertEqual(out["sections"], [{"fieldId": "f1", "text": "글입니다."}])
+        self.assertTrue(all(c["passed"] for c in out["review"]))
+        self.assertEqual(out["usage"]["inputTokens"], 20)
+
+    def test_문제가_있으면_한_번만_다시_쓴다(self):
+        out = self.draft([text(f1="가"), checked(f1=["가"]), text(f1="나"), checked(f1=["나"])], asked=True)
+        self.assertEqual((self.ask.call_count, out["sections"][0]["text"]), (4, "나"))
+        self.assertEqual([c["passed"] for c in out["review"]], [False, True, True])
+
+    def test_시간이_모자라면_다시_쓰지_않는다(self):
+        with patch.object(drafts, "TIMEOUT", drafts.REWRITE_NEEDS):
+            self.draft([text(f1="가"), checked(f1=["가"])], asked=True)
+        self.assertEqual(self.ask.call_count, 2)
+
+    def test_없는_자리는_확인_필요로_바꾼다(self):
+        out = self.draft([text(f1="월세 { 월세 }, {직장}"), checked(f1=[])], asked=True, slots=["월세"])
+        self.assertEqual(out["sections"][0]["text"], "월세 {월세}, [확인 필요: 직장]")
+
+    def test_코드로_숫자와_글자_수와_빈_칸을_본다(self):
+        req = drafts.DraftRequest(notice=NOTICE, fields=[field("f1", maxLength=10), field("f2")],
+                                  answers=[dict(fieldId="f1", question="99명?", answer="1,000명")])
+        got = drafts.code_check({"req": req, "draft": {"f1": "1000명 중 99명 [확인 필요: 6개월]", "f2": ""}})
+        self.assertEqual(got["f1"]["지어낸_내용"], ["답에 없는 숫자 99"])
+        self.assertIn("10자를 넘음", got["f1"]["고칠_점"][0])
+        self.assertEqual(got["f2"]["고칠_점"], ["칸이 비어 있음"])
+
+    def test_선택_칸은_답이_없으면_건너뛴다(self):
+        out = self.draft([], answer="없음", fields=[field("f1", when="선택")])
+        self.assertEqual((out["skippedFields"], out["sections"]), (["f1"], []))
+
+    def test_답변의_유선전화를_가린다(self):
+        self.draft([text(f1="가"), checked(f1=[])], answer="02-123-4567, 062) 123-4567로 연락", asked=True)
+        for call in self.ask.call_args_list:
+            self.assertNotIn("4567", call.args[1])
+
+    def test_LLM이_실패하면_502(self):
+        for path in ("/questions", "/drafts"):
+            r = self.send(path, [llm.LlmError("x")], answers=[])
+            self.assertEqual((r.status_code, r.json()["detail"]["code"]), (502, "AI_FAILED"))
+
+    def test_답_모양의_이름은_영어(self):
+        for shape in (drafts.Questions, drafts.Draft, drafts.Review):
+            self.assertRegex(shape.__name__, r"^[a-zA-Z0-9_-]+$")
+
+
+if __name__ == "__main__":
+    unittest.main()
