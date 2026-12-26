@@ -71,13 +71,13 @@ class FormsTest(unittest.TestCase):
 
     def test_본인_칸만_받고_유형은_목록에_있는_것만(self):
         cells = [cell("성명", "기본정보", 공통="성명"), cell("수임인 성명", "기본정보", 누구="다른 사람", 공통="성명"),
-                 cell("년 월 일", "작성일"), cell("창업일", "기본정보")]
+                 cell("년 월 일", "작성일"), cell("제품 사진", "사진"), cell("창업일", "기본정보")]
         docs = [forms.서류(이름=str(t), 구분=need, 해당_조건=None, 서식_파일=None, 유형=t, 근거="") for need, t in
                 (("해당자", ["대학 생"]), ("해당자", ["대학생", "신혼부부"]), ("해당자", ["없는 유형"]), ("필수", ["대학생"]))]
         llm.ask.side_effect = lambda *a: (RESULT.model_copy(update={"작성할_칸": cells, "필요_서류": docs}), USAGE)
         body = self.send(("신청서.hwpx", FORM)).json()
         self.assertEqual([(f["fillBy"], f["common"]) for f in body["fields"]],
-                         [("USER", "성명"), ("SELF", None), ("SELF", None), ("USER", None)])
+                         [("USER", "성명"), ("SELF", None), ("SELF", None), ("SELF", None), ("USER", None)])
         self.assertEqual([d["types"] for d in body["documents"]], [["대학생"], [], [], []])
         self.assertEqual(body["applicantTypes"], ["대학생", "신혼부부"])
 
