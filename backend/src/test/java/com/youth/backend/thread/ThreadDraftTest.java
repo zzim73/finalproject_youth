@@ -248,6 +248,69 @@ class ThreadDraftTest {
         send("/drafts").andExpect(status().isOk());
     }
 
+    ResultActions edit(String sections) throws Exception {
+        String at = JsonPath.read(detail(), "$.updatedAt");
+        fresh();
+        return mvc.perform(put("/api/threads/" + thread + "/answers").with(me).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"updatedAt\":\"%s\",\"applicantType\":\"청년\",\"sections\":%s}".formatted(at, sections)));
+    }
+
+    ResultActions restore(int version) throws Exception {
+        String at = JsonPath.read(detail(), "$.updatedAt");
+        fresh();
+        return mvc.perform(post("/api/threads/" + thread + "/drafts").with(me).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"updatedAt\":\"%s\",\"baseVersion\":%d}".formatted(at, version)));
+    }
+
+    @Test
+    void 고친_글은_다시_써도_남고_돌아갈_수_있다() throws Exception {
+        answered("월세 때문에");
+        reply = DRAFT;
+        send("/drafts").andExpect(status().isOk());
+        edit("{\"f3\":\"직접 고친 글\"}").andExpect(status().isOk());
+        String after = detail();
+        assertThat((List<Integer>) JsonPath.read(after, "$.drafts[*].version")).containsExactly(1); // 고치기는 새 버전을 만들지 않는다
+        assertThat((String) JsonPath.read(after, "$.drafts[0].sections[0].text")).isEqualTo("직접 고친 글");
+        assertThat((Boolean) JsonPath.read(after, "$.drafts[0].sections[0].edited")).isTrue();
+        assertThat((String) JsonPath.read(after, "$.answers.questions[0].answer")).isEqualTo("월세 때문에"); // 답은 보내지 않으면 그대로
+
+        send("/drafts").andExpect(jsonPath("$.draft.version").value(2)).andExpect(jsonPath("$.draft.sections[0].edited").doesNotExist());
+        assertThat(gotBody).doesNotContain("직접 고친 글"); // 실제 값이 든 글은 AI에 보내지 않는다
+        int before = calls;
+        restore(1).andExpect(status().isOk()).andExpect(jsonPath("$.draft.version").value(3))
+                .andExpect(jsonPath("$.draft.sections[0].text").value("직접 고친 글"));
+        assertThat(calls).isEqualTo(before);
+        assertThat((List<Integer>) JsonPath.read(detail(), "$.drafts[*].version")).containsExactly(3, 2, 1);
+        restore(9).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void 고칠_수_없는_글은_막는다() throws Exception {
+        edit("{\"f3\":\"글\"}").andExpect(status().isBadRequest()); // 초안이 없음
+        answered("월세 때문에");
+        reply = DRAFT;
+        send("/drafts").andExpect(status().isOk());
+        edit("{\"f1\":\"없는 칸\"}").andExpect(status().isBadRequest());
+        edit("{\"f3\":\"900101-1234567\"}").andExpect(status().isBadRequest());
+        edit("{\"f3\":\"" + "가".repeat(10_001) + "\"}").andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void 승인하면_저장_완료이고_고치면_작성_중() throws Exception {
+        send(other, "/confirm", JsonPath.read(detail(), "$.updatedAt")).andExpect(status().isNotFound());
+        send(me, "/confirm", "2020-01-01T00:00:00Z").andExpect(status().isConflict());
+        String done = send("/confirm").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DONE")).andReturn().getResponse().getContentAsString();
+        String after = detail();
+        assertThat((String) JsonPath.read(after, "$.status")).isEqualTo("DONE");
+        // 받은 시각으로 바로 이어서 할 수 있다
+        send(me, "/confirm", JsonPath.read(done, "$.updatedAt")).andExpect(status().isOk());
+        save("청년", "null").andExpect(status().isOk());
+        assertThat((String) JsonPath.read(detail(), "$.status")).isEqualTo("OPEN");
+
+        db.sql("delete from thread_doc where thread_id = ?").param(thread).update();
+        send("/confirm").andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("양식을 먼저 올려 주세요."));
+    }
+
     @Test
     void 조사를_값에_맞춘다() {
         var v = Map.of("집", "서울", "구", "마포구", "월세", "45만원", "수", "3", "영어", "Cafe", "값", "$1");

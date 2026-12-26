@@ -45,4 +45,5 @@ class ThreadDoc {
     Long getDocId() { return docId; }
     int getVersion() { return version; }
     String getContent() { return content; }
+    OffsetDateTime getCreatedAt() { return createdAt; }
 }

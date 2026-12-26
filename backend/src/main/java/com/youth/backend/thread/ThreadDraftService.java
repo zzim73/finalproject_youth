@@ -95,6 +95,16 @@ public class ThreadDraftService {
         });
     }
 
+    /** 예전 글을 새 버전으로 복사한다. 지금 글도 남아서 다시 돌아올 수 있다 */
+    WriteResult restore(Long userId, Long threadId, OffsetDateTime updatedAt, int version) {
+        return alone(userId, threadId, () -> tx.execute(s -> {
+            Input in = read(userId, threadId, updatedAt);
+            ThreadDoc old = docs.findFirstByThreadIdAndDocTypeAndVersion(threadId, ThreadDoc.DRAFT, version)
+                    .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND));
+            return finish(userId, threadId, in, (ObjectNode) json.readTree(old.getContent()));
+        }));
+    }
+
     /** 1분까지 걸리므로 @Transactional을 붙이지 않는다. 만드는 동안에는 같은 스레드의 저장과 양식 올리기를 막는다 */
     private WriteResult alone(Long userId, Long threadId, Supplier<WriteResult> work) {
         requireMine(userId, threadId);
@@ -139,7 +149,8 @@ public class ThreadDraftService {
     }
 
     private JsonNode view(ThreadDoc d) {
-        return ((ObjectNode) json.readTree(d.getContent())).put("docId", d.getDocId()).put("version", d.getVersion());
+        return ((ObjectNode) json.readTree(d.getContent())).put("docId", d.getDocId()).put("version", d.getVersion())
+                .put("createdAt", d.getCreatedAt().toString());
     }
 
     private DocThread requireMine(Long userId, Long threadId) {

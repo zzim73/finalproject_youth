@@ -5,12 +5,14 @@ import com.youth.backend.common.ErrorCode;
 import com.youth.backend.profile.ProfileService;
 import com.youth.backend.thread.ThreadDtos.AnswersRequest;
 import com.youth.backend.thread.ThreadDtos.AnswersSaved;
+import com.youth.backend.thread.ThreadDtos.Confirmed;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
+import java.time.OffsetDateTime;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -20,7 +22,7 @@ import java.util.regex.Pattern;
 /** 실무자: 신청 유형과 적은 값 임시저장, 프로필에 있는 값 꺼내 주기 */
 @Service
 public class ThreadAnswerService {
-    private static final int MAX_LENGTH = 500, MAX_REPLY = 2000;
+    private static final int MAX_LENGTH = 500, MAX_REPLY = 2000, MAX_TEXT = 10_000;
     // Python의 llm.py와 같은 규칙: 생년월일 6자리 + 성별 숫자로 시작하는 7자리
     private static final Pattern RRN = Pattern.compile(
             "(?<!\\d)\\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\\d|3[01])\\s*[-–]?\\s*[1-8]\\d{6}(?!\\d)");
@@ -57,13 +59,8 @@ public class ThreadAnswerService {
 
     @Transactional
     AnswersSaved save(Long userId, Long threadId, AnswersRequest request) {
-        threads.lockUser(userId); // 두 화면에서 동시에 저장해도 하나씩 처리한다
-        DocThread thread = threads.findByThreadIdAndUserId(threadId, userId).orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND));
-        if (forms.running.contains(threadId)) throw new ApiException(ErrorCode.ALREADY_RUNNING); // 양식을 읽거나 글을 쓰는 중
-        if (!thread.getUpdatedAt().toInstant().equals(request.updatedAt().toInstant())) throw new ApiException(ErrorCode.VERSION_CONFLICT);
-        JsonNode form = docs.findFirstByThreadIdAndDocTypeOrderByDocIdDesc(threadId, ThreadDoc.FORM)
-                .map(d -> json.readTree(d.getContent()))
-                .orElseThrow(() -> new ApiException(ErrorCode.INVALID_INPUT, "양식을 먼저 올려 주세요."));
+        DocThread thread = ready(userId, threadId, request.updatedAt());
+        JsonNode form = form(threadId);
 
         ObjectNode answers = json.createObjectNode();
         answers.put("applicantType", type(form, request.applicantType()));
@@ -72,8 +69,50 @@ public class ThreadAnswerService {
         reply(answers, saved(threadId), request.replies());
 
         store(threadId, answers);
+        if (request.sections() != null) edit(threadId, request.sections());
         thread.touch();
         return new AnswersSaved(thread.getUpdatedAt(), answers);
+    }
+
+    /** 승인. 서술 칸이 없는 양식도 있어서 초안이 없어도 된다 */
+    @Transactional
+    Confirmed confirm(Long userId, Long threadId, OffsetDateTime updatedAt) {
+        DocThread thread = ready(userId, threadId, updatedAt);
+        form(threadId);
+        thread.finish();
+        return new Confirmed(thread.getUpdatedAt(), thread.getStatus());
+    }
+
+    /** 고쳐도 되는 내 스레드. 아니면 여기서 멈춘다 */
+    private DocThread ready(Long userId, Long threadId, OffsetDateTime updatedAt) {
+        threads.lockUser(userId); // 두 화면에서 동시에 저장해도 하나씩 처리한다
+        DocThread thread = threads.findByThreadIdAndUserId(threadId, userId).orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND));
+        if (forms.running.contains(threadId)) throw new ApiException(ErrorCode.ALREADY_RUNNING); // 양식을 읽거나 글을 쓰는 중
+        if (!thread.getUpdatedAt().toInstant().equals(updatedAt.toInstant())) throw new ApiException(ErrorCode.VERSION_CONFLICT);
+        return thread;
+    }
+
+    private JsonNode form(Long threadId) {
+        return docs.findFirstByThreadIdAndDocTypeOrderByDocIdDesc(threadId, ThreadDoc.FORM)
+                .map(d -> json.readTree(d.getContent()))
+                .orElseThrow(() -> new ApiException(ErrorCode.INVALID_INPUT, "양식을 먼저 올려 주세요."));
+    }
+
+    /** 직접 고친 글을 가장 최근 초안에 덮어쓴다. 다시 쓰기를 해야 새 버전이 생긴다 */
+    private void edit(Long threadId, Map<String, String> texts) {
+        ThreadDoc latest = docs.findFirstByThreadIdAndDocTypeOrderByDocIdDesc(threadId, ThreadDoc.DRAFT)
+                .orElseThrow(() -> new ApiException(ErrorCode.INVALID_INPUT));
+        JsonNode draft = json.readTree(latest.getContent());
+        Map<String, ObjectNode> sections = new HashMap<>();
+        draft.path("sections").forEach(s -> sections.put(s.path("fieldId").asString(""), (ObjectNode) s));
+        texts.forEach((id, text) -> {
+            ObjectNode section = sections.get(id);
+            if (section == null || text == null) throw new ApiException(ErrorCode.INVALID_INPUT);
+            check("", text, MAX_TEXT);
+            // 고친 글은 AI가 검토하지 않았으므로 표시해 둔다
+            if (!text.equals(section.path("text").asString(""))) section.put("text", text).put("edited", true);
+        });
+        latest.rewrite(json.writeValueAsString(draft));
     }
 
     /** 스레드마다 하나만 두고 덮어쓴다. 부르기 전에 내 스레드인지 확인하고 회원 줄을 잠가야 한다 */

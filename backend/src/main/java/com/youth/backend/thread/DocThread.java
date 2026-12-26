@@ -44,6 +44,12 @@ public class DocThread {
         this.status = "OPEN";
     }
 
+    /** 사용자가 승인했을 때 */
+    void finish() {
+        touch();
+        this.status = "DONE";
+    }
+
     public Long getThreadId() { return threadId; }
     public Long getUserId() { return userId; }
     public String getItemId() { return itemId; }

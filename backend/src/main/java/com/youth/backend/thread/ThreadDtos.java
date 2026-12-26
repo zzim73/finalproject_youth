@@ -29,17 +29,26 @@ class ThreadDtos {
 
     /**
      * 임시저장. updatedAt은 화면이 마지막으로 받은 값: 그 사이 다른 곳에서 바뀌었으면 저장하지 않는다.
-     * replies는 저장된 질문과 같은 순서의 답. 보내지 않으면 예전 답을 그대로 둔다
+     * replies는 저장된 질문과 같은 순서의 답. 보내지 않으면 예전 답을 그대로 둔다.
+     * sections는 직접 고친 글(칸 번호 → 글). 가장 최근 초안을 고친다
      */
     record AnswersRequest(@NotNull(message = "새로고침한 뒤 다시 저장해 주세요.") OffsetDateTime updatedAt, String applicantType,
-                          Map<String, String> common, Map<String, String> values, List<String> replies) {
+                          Map<String, String> common, Map<String, String> values, List<String> replies,
+                          Map<String, String> sections) {
     }
 
     record AnswersSaved(OffsetDateTime updatedAt, JsonNode answers) {
     }
 
-    /** 질문이나 초안을 만들어 달라는 부탁. 답은 먼저 저장해 두고 부른다 */
-    record WriteRequest(@NotNull(message = "새로고침한 뒤 다시 시도해 주세요.") OffsetDateTime updatedAt) {
+    /** 질문이나 초안을 만들어 달라는 부탁. 답은 먼저 저장해 두고 부른다. baseVersion을 보내면 AI를 부르지 않고 그 글로 돌아간다 */
+    record WriteRequest(@NotNull(message = "새로고침한 뒤 다시 시도해 주세요.") OffsetDateTime updatedAt, Integer baseVersion) {
+    }
+
+    /** 승인. 고친 것은 먼저 저장해 두고 부른다 */
+    record ConfirmRequest(@NotNull(message = "새로고침한 뒤 다시 시도해 주세요.") OffsetDateTime updatedAt) {
+    }
+
+    record Confirmed(OffsetDateTime updatedAt, String status) {
     }
 
     /** draft가 null이면 질문만 늘어난 것이다 */

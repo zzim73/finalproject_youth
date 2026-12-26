@@ -2,6 +2,8 @@ package com.youth.backend.thread;
 
 import com.youth.backend.thread.ThreadDtos.AnswersRequest;
 import com.youth.backend.thread.ThreadDtos.AnswersSaved;
+import com.youth.backend.thread.ThreadDtos.ConfirmRequest;
+import com.youth.backend.thread.ThreadDtos.Confirmed;
 import com.youth.backend.thread.ThreadDtos.OpenRequest;
 import com.youth.backend.thread.ThreadDtos.OpenResponse;
 import com.youth.backend.thread.ThreadDtos.ThreadDetail;
@@ -78,9 +80,16 @@ public class ThreadController {
         return drafts.questions(userId, id, request.updatedAt());
     }
 
-    /** 저장된 답으로 초안 쓰기. 답이 부족하면 초안 대신 추가 질문이 온다 (한 번만) */
+    /** 저장된 답으로 초안 쓰기. 답이 부족하면 초안 대신 추가 질문이 온다 (한 번만). baseVersion이 있으면 그 글로 돌아간다 */
     @PostMapping("/{id:\\d{1,18}}/drafts")
     WriteResult draft(@AuthenticationPrincipal Long userId, @PathVariable Long id, @Valid @RequestBody WriteRequest request) {
-        return drafts.write(userId, id, request.updatedAt());
+        return request.baseVersion() == null ? drafts.write(userId, id, request.updatedAt())
+                : drafts.restore(userId, id, request.updatedAt(), request.baseVersion());
+    }
+
+    /** 승인하고 저장 완료로 바꾸기. 신청과 제출은 하지 않는다 */
+    @PostMapping("/{id:\\d{1,18}}/confirm")
+    Confirmed confirm(@AuthenticationPrincipal Long userId, @PathVariable Long id, @Valid @RequestBody ConfirmRequest request) {
+        return answers.confirm(userId, id, request.updatedAt());
     }
 }

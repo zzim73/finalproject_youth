@@ -42,5 +42,5 @@ body { margin: 0; background: #e9edf8; }
 #thread p.lead { margin: 0 0 10px; }
 #thread .card + p.lead { margin-top: 14px; }
 #thread .draft { margin: 8px 0; white-space: pre-wrap; }
-#thread mark { padding: 0 3px; border-radius: 4px; background: #ffedb3; color: inherit; }
+#thread .gaps { margin: 6px 0; padding: 8px 12px; border-radius: 8px; background: #ffedb3; font-size: 14px; }
 #thread details .card { margin: 10px 0 0; }

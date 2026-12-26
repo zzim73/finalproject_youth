@@ -14,6 +14,8 @@ interface ThreadDocRepository extends JpaRepository<ThreadDoc, Long> {
 
     Optional<ThreadDoc> findFirstByThreadIdAndDocTypeOrderByDocIdDesc(Long threadId, String docType);
 
+    Optional<ThreadDoc> findFirstByThreadIdAndDocTypeAndVersion(Long threadId, String docType, int version);
+
     /** 초안 목록. 최근에 쓴 것부터 */
     List<ThreadDoc> findByThreadIdAndDocTypeOrderByDocIdDesc(Long threadId, String docType);
 
