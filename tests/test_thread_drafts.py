@@ -67,6 +67,15 @@ class DraftsTest(unittest.TestCase):
         out = self.draft([ask_for("f1", "f1", "f1", "f1")])
         self.assertEqual((len(out["questions"]), out["sections"]), (3, []))
 
+    def test_문장_속_칸_번호는_칸_이름으로_바꾼다(self):
+        q = drafts.질문(칸="f1", 칸이_묻는_것="", 질문="f2에서 소개한 것과 [f1]는 같나요? f99, f2 칸로", 예시="예: f2")
+        out = self.draft([drafts.Questions(질문들=[q])], fields=[field("f1"), field("f2", label="소개")])["questions"][0]
+        self.assertEqual(out["question"], "'소개' 칸에서 소개한 것과 '신청 사유' 칸은 같나요? f99, '소개' 칸으로")
+        self.assertEqual(out["example"], "'소개' 칸")
+        out = self.draft([text(f1="f1 글"), checked(f1=["f1의 내용"]), text(f1="f1 글"), checked(f1=["f1의 내용"])], asked=True)
+        self.assertEqual(out["sections"][0]["text"], "'신청 사유' 칸 글")
+        self.assertEqual(out["review"][0]["details"], ["'신청 사유' 칸의 내용"])
+
     def test_이미_물었으면_다시_묻지_않는다(self):
         out = self.draft([text(f1="글입니다."), checked(f1=[])], asked=True)
         self.assertEqual(out["sections"], [{"fieldId": "f1", "text": "글입니다."}])

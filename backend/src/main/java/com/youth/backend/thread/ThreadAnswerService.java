@@ -13,13 +13,14 @@ import tools.jackson.databind.node.ObjectNode;
 
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
 /** 실무자: 신청 유형과 적은 값 임시저장, 프로필에 있는 값 꺼내 주기 */
 @Service
 public class ThreadAnswerService {
-    private static final int MAX_LENGTH = 500;
+    private static final int MAX_LENGTH = 500, MAX_REPLY = 2000;
     // Python의 llm.py와 같은 규칙: 생년월일 6자리 + 성별 숫자로 시작하는 7자리
     private static final Pattern RRN = Pattern.compile(
             "(?<!\\d)\\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\\d|3[01])\\s*[-–]?\\s*[1-8]\\d{6}(?!\\d)");
@@ -28,12 +29,14 @@ public class ThreadAnswerService {
     private final DocThreadRepository threads;
     private final ThreadDocRepository docs;
     private final ProfileService profiles;
+    private final ThreadFormService forms;
     private final JsonMapper json;
 
-    ThreadAnswerService(DocThreadRepository threads, ThreadDocRepository docs, ProfileService profiles, JsonMapper json) {
+    ThreadAnswerService(DocThreadRepository threads, ThreadDocRepository docs, ProfileService profiles, ThreadFormService forms, JsonMapper json) {
         this.threads = threads;
         this.docs = docs;
         this.profiles = profiles;
+        this.forms = forms;
         this.json = json;
     }
 
@@ -56,6 +59,7 @@ public class ThreadAnswerService {
     AnswersSaved save(Long userId, Long threadId, AnswersRequest request) {
         threads.lockUser(userId); // 두 화면에서 동시에 저장해도 하나씩 처리한다
         DocThread thread = threads.findByThreadIdAndUserId(threadId, userId).orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND));
+        if (forms.running.contains(threadId)) throw new ApiException(ErrorCode.ALREADY_RUNNING); // 양식을 읽거나 글을 쓰는 중
         if (!thread.getUpdatedAt().toInstant().equals(request.updatedAt().toInstant())) throw new ApiException(ErrorCode.VERSION_CONFLICT);
         JsonNode form = docs.findFirstByThreadIdAndDocTypeOrderByDocIdDesc(threadId, ThreadDoc.FORM)
                 .map(d -> json.readTree(d.getContent()))
@@ -65,13 +69,33 @@ public class ThreadAnswerService {
         answers.put("applicantType", type(form, request.applicantType()));
         fill(answers.putObject("common"), request.common(), fields(form, true));
         fill(answers.putObject("values"), request.values(), fields(form, false));
+        reply(answers, saved(threadId), request.replies());
 
+        store(threadId, answers);
+        thread.touch();
+        return new AnswersSaved(thread.getUpdatedAt(), answers);
+    }
+
+    /** 스레드마다 하나만 두고 덮어쓴다. 부르기 전에 내 스레드인지 확인하고 회원 줄을 잠가야 한다 */
+    void store(Long threadId, JsonNode answers) {
         String content = json.writeValueAsString(answers);
         docs.findFirstByThreadIdAndDocTypeOrderByDocIdDesc(threadId, ThreadDoc.ANSWERS).ifPresentOrElse(
                 d -> d.rewrite(content),
                 () -> docs.save(new ThreadDoc(threadId, ThreadDoc.ANSWERS, 1, content, null)));
-        thread.touch();
-        return new AnswersSaved(thread.getUpdatedAt(), answers);
+    }
+
+    /** 질문은 서버에 저장된 것을 그대로 두고 답만 바꾼다 */
+    private static void reply(ObjectNode answers, JsonNode old, List<String> replies) {
+        var questions = answers.putArray("questions");
+        if (old != null) old.path("questions").forEach(q -> questions.add(q.deepCopy()));
+        answers.put("asked", old != null && old.path("asked").asBoolean(false));
+        if (replies == null) return;
+        if (replies.size() != questions.size()) throw new ApiException(ErrorCode.INVALID_INPUT);
+        for (int i = 0; i < replies.size(); i++) {
+            String text = replies.get(i) == null ? "" : replies.get(i).strip();
+            check("", text, MAX_REPLY);
+            ((ObjectNode) questions.get(i)).put("answer", text);
+        }
     }
 
     /** 고르지 않았으면 null */
@@ -97,11 +121,15 @@ public class ThreadAnswerService {
         values.forEach((key, value) -> {
             String label = allowed.get(key);
             if (label == null || value == null) throw new ApiException(ErrorCode.INVALID_INPUT); // 서명, 주민등록번호 칸도 여기서 막힌다
-            if (value.length() > MAX_LENGTH) throw new ApiException(ErrorCode.INVALID_INPUT, "한 칸에 " + MAX_LENGTH + "자까지 적을 수 있어요.");
-            // 법인등록번호는 주민등록번호와 모양이 같아서 그 칸은 넘어간다
-            if (!label.contains("법인") && RRN.matcher(value).find() || ACCOUNT.matcher(value).find())
-                throw new ApiException(ErrorCode.INVALID_INPUT, "주민등록번호와 계좌번호는 저장하지 않아요. 원본 양식에 직접 적어 주세요.");
+            check(label, value, MAX_LENGTH);
             to.put(key, value.strip()); // 지운 값도 빈 글자로 남겨, 프로필 값이 다시 채워지지 않게 한다
         });
+    }
+
+    private static void check(String label, String value, int max) {
+        if (value.length() > max) throw new ApiException(ErrorCode.INVALID_INPUT, "한 칸에 " + max + "자까지 적을 수 있어요.");
+        // 법인등록번호는 주민등록번호와 모양이 같아서 그 칸은 넘어간다
+        if (!label.contains("법인") && RRN.matcher(value).find() || ACCOUNT.matcher(value).find())
+            throw new ApiException(ErrorCode.INVALID_INPUT, "주민등록번호와 계좌번호는 저장하지 않아요. 원본 양식에 직접 적어 주세요.");
     }
 }

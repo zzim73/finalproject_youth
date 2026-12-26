@@ -6,6 +6,8 @@ import com.youth.backend.thread.ThreadDtos.OpenRequest;
 import com.youth.backend.thread.ThreadDtos.OpenResponse;
 import com.youth.backend.thread.ThreadDtos.ThreadDetail;
 import com.youth.backend.thread.ThreadDtos.ThreadList;
+import com.youth.backend.thread.ThreadDtos.WriteRequest;
+import com.youth.backend.thread.ThreadDtos.WriteResult;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -30,11 +32,13 @@ public class ThreadController {
     private final ThreadService threads;
     private final ThreadFormService forms;
     private final ThreadAnswerService answers;
+    private final ThreadDraftService drafts;
 
-    public ThreadController(ThreadService threads, ThreadFormService forms, ThreadAnswerService answers) {
+    public ThreadController(ThreadService threads, ThreadFormService forms, ThreadAnswerService answers, ThreadDraftService drafts) {
         this.threads = threads;
         this.forms = forms;
         this.answers = answers;
+        this.drafts = drafts;
     }
 
     /** 새로 만들면 201, 이미 있던 스레드를 열면 200 */
@@ -66,5 +70,17 @@ public class ThreadController {
     @PutMapping("/{id:\\d{1,18}}/answers")
     AnswersSaved save(@AuthenticationPrincipal Long userId, @PathVariable Long id, @Valid @RequestBody AnswersRequest request) {
         return answers.save(userId, id, request);
+    }
+
+    /** 서술 칸에 필요한 질문 만들기. 이미 질문이 있는 칸은 그대로 둔다 */
+    @PostMapping("/{id:\\d{1,18}}/questions")
+    WriteResult questions(@AuthenticationPrincipal Long userId, @PathVariable Long id, @Valid @RequestBody WriteRequest request) {
+        return drafts.questions(userId, id, request.updatedAt());
+    }
+
+    /** 저장된 답으로 초안 쓰기. 답이 부족하면 초안 대신 추가 질문이 온다 (한 번만) */
+    @PostMapping("/{id:\\d{1,18}}/drafts")
+    WriteResult draft(@AuthenticationPrincipal Long userId, @PathVariable Long id, @Valid @RequestBody WriteRequest request) {
+        return drafts.write(userId, id, request.updatedAt());
     }
 }

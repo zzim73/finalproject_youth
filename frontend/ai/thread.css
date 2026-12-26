@@ -32,8 +32,15 @@ body { margin: 0; background: #e9edf8; }
 #thread details form.card { margin: 14px 0 0; padding: 14px 0 0; border: 0; border-top: 1px solid #d5dcf5; border-radius: 0; }
 #thread summary { cursor: pointer; font-weight: 500; }
 #thread .value { display: block; margin-top: 10px; }
-#thread .value input, #thread .value select { display: block; box-sizing: border-box; width: 100%; margin-top: 4px; padding: 8px 10px; border: 1px solid #b9c3ea; border-radius: 8px; background: #fff; color: inherit; font: inherit; }
+#thread .value input, #thread .value select, #thread .value textarea { display: block; box-sizing: border-box; width: 100%; margin-top: 4px; padding: 8px 10px; border: 1px solid #b9c3ea; border-radius: 8px; background: #fff; color: inherit; font: inherit; }
 #thread .value + .sub { margin-top: 8px; }
 #thread .filled { color: #3d54c4; font-size: 14px; }
 #thread .save { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin: 20px -20px -24px; padding: 12px 20px; border-top: 1px solid #d5dcf5; background: #f5f7fd; }
 #thread .save button { margin: 0; }
+#thread .value textarea { resize: vertical; }
+#thread .value .example { display: block; }
+#thread p.lead { margin: 0 0 10px; }
+#thread .card + p.lead { margin-top: 14px; }
+#thread .draft { margin: 8px 0; white-space: pre-wrap; }
+#thread mark { padding: 0 3px; border-radius: 4px; background: #ffedb3; color: inherit; }
+#thread details .card { margin: 10px 0 0; }

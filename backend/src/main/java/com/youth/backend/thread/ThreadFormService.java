@@ -36,7 +36,7 @@ public class ThreadFormService {
     private final TransactionTemplate tx;
     private final JsonMapper json;
     private final Path folder;
-    // shortcut: 지금 읽고 있는 스레드. 서버가 한 대일 때만 맞고, 여러 대로 늘리면 DB에 표시한다
+    // shortcut: 지금 양식을 읽거나 글을 쓰고 있는 스레드. 서버가 한 대일 때만 맞고, 여러 대로 늘리면 DB에 표시한다
     final Set<Long> running = ConcurrentHashMap.newKeySet();
 
     ThreadFormService(DocThreadRepository threads, ThreadDocRepository docs, ThreadAiClient ai, TransactionTemplate tx,

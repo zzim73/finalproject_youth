@@ -174,7 +174,8 @@ function documentCards(documents) {
     documentCard('다른 유형의 서류', false, some.filter((d) => d.types.length && !d.types.includes(type)))];
 }
 
-// 지금 화면에서 적고 있는 것: { id, updatedAt, type, common, values, dirty }
+// 지금 화면에서 적고 있는 것: { id, updatedAt, type, common, values, questions, replies, draft, busy, dirty }
+// replies는 questions와 같은 순서의 답. busy는 AI를 기다리는 동안 보여 줄 말
 let work = null;
 
 function edited() {
@@ -210,12 +211,15 @@ function fieldGroups(fields) {
   });
 }
 
+// 고른 유형이 내는 서식인지. 유형을 고르지 않았거나 서식에 유형이 없으면 모두 해당한다
+const forMe = (types) => !work.type || !types?.length || types.includes(work.type);
+
 function formCards(form) {
   const info = new Map(form.forms.map((f) => [f.name, f]));
   const mine = [], others = [];
   for (const fields of groupBy(form.fields, (f) => f.form)) {
     const name = fields[0].form, types = info.get(name)?.types ?? [];
-    if (work.type && types.length && !types.includes(work.type)) others.push(el('li', {}, name, el('div', { className: 'sub' }, types.join(', '))));
+    if (!forMe(types)) others.push(el('li', {}, name, el('div', { className: 'sub' }, types.join(', '))));
     else mine.push(fold(`${name} ${fields.length}칸`, info.get(name)?.who, fields.some((f) => f.fillBy === 'AI'), ...fieldGroups(fields)));
   }
   return [...mine, others.length ? fold(`다른 유형의 서식 ${others.length}개`, '', false, el('ul', {}, ...others)) : ''];
@@ -250,29 +254,125 @@ const saveBar = (() => {
   const bar = el('div', { className: 'save' }, note, button);
   note.setAttribute('role', 'status');
   bar.refresh = (text) => {
-    button.disabled = !work?.dirty;
+    button.disabled = !work?.dirty || !!work.busy; // AI가 쓰는 동안에는 서버도 저장을 받지 않는다
     note.textContent = text ?? (work?.dirty ? '저장하지 않은 내용이 있어요' : '');
   };
-  button.addEventListener('click', async () => {
-    const mine = work, sent = JSON.stringify([mine.type, mine.common, mine.values]);
+  // 저장했으면 true. 질문과 초안을 만들기 전에도 부른다
+  bar.save = async () => {
+    const mine = work, now = () => JSON.stringify([mine.type, mine.common, mine.values, mine.replies]), sent = now();
     button.disabled = true;
     error.textContent = '';
     note.textContent = '저장하는 중';
     try {
       const saved = await api('PUT', `/api/threads/${encodeURIComponent(mine.id)}/answers`,
-        { updatedAt: mine.updatedAt, applicantType: mine.type || null, common: mine.common, values: mine.values });
+        { updatedAt: mine.updatedAt, applicantType: mine.type || null, common: mine.common, values: mine.values, replies: mine.replies });
       mine.updatedAt = saved.updatedAt;
-      mine.dirty = sent !== JSON.stringify([mine.type, mine.common, mine.values]); // 저장하는 동안 더 적었으면 다시 저장할 것이 있다
+      mine.dirty = sent !== now(); // 저장하는 동안 더 적었으면 다시 저장할 것이 있다
       if (work === mine) bar.refresh(mine.dirty ? undefined : `저장했어요 · ${time(saved.updatedAt)}`);
+      return true;
     } catch (err) {
-      if (work !== mine) return;
+      if (work !== mine) return false;
       explain(err);
       bar.refresh('저장하지 못했어요');
       error.scrollIntoView({ block: 'center' });
+      return false;
     }
-  });
+  };
+  button.addEventListener('click', bar.save);
   return bar;
 })();
+
+// 답에 없는 것은 AI가 [확인 필요: 무엇]으로 남긴다. 눈에 띄게 칠한다
+const marked = (text) => text.split(/(\[확인 필요[^\]]*\])/).map((t, i) => (i % 2 ? el('mark', {}, t) : t));
+
+function questionRow(q, i) {
+  const input = el('textarea', { rows: 3, maxLength: 2000, value: work.replies[i] ?? '' });
+  input.addEventListener('input', () => {
+    work.replies[i] = input.value;
+    edited();
+  });
+  return el('label', { className: 'value' }, q.question, q.example ? el('span', { className: 'sub example' }, '예(다른 분야): ' + q.example) : '', input);
+}
+
+function draftCard(field) {
+  const text = work.draft.sections.find((s) => s.fieldId === field.fieldId)?.text;
+  if (text === undefined) return el('div', { className: 'card' }, el('b', {}, field.label), el('p', { className: 'sub' }, '답이 없어서 쓰지 않았어요.'));
+  const doubts = work.draft.review.filter((r) => r.fieldId === field.fieldId && !r.passed).flatMap((r) => r.details.map((d) => `${r.criterion}: ${d}`));
+  return el('div', { className: 'card' }, el('b', {}, field.label), el('p', { className: 'draft' }, ...marked(text)),
+    el('p', { className: 'sub' }, `${[...text].length}자${field.maxLength ? ` / ${field.maxLength}자까지` : ''}`),
+    doubts.length ? el('div', { className: 'warn' }, '내기 전에 확인해 주세요', el('ul', {}, ...doubts.map((d) => el('li', {}, d))))
+      : el('p', { className: 'sub' }, 'AI 검토에서 고칠 점을 찾지 못했어요. 사실과 맞는지는 직접 확인해 주세요.'));
+}
+
+// 서술 칸: 질문 만들기 → 답 적기 → 초안. 서술 칸이 없는 양식이면 아무것도 그리지 않는다
+function writingArea(form) {
+  const area = el('div');
+  async function ask(path, busy) {
+    const mine = work;
+    mine.busy = busy; // 두 번 누르지 못하게 먼저 막는다
+    draw();
+    try {
+      if (mine.dirty && !(await saveBar.save())) return;
+      saveBar.refresh();
+      error.textContent = '';
+      const got = await api('POST', `/api/threads/${encodeURIComponent(mine.id)}/${path}`, { updatedAt: mine.updatedAt });
+      mine.updatedAt = got.updatedAt;
+      mine.questions = got.answers.questions; // 새 질문은 뒤에 붙으므로 적던 답의 순서는 그대로다
+      mine.questions.forEach((q, i) => { mine.replies[i] ??= q.answer; });
+      if (got.draft) mine.draft = got.draft;
+    } catch (err) {
+      if (work === mine) {
+        explain(err);
+        error.scrollIntoView({ block: 'center' });
+      }
+      return;
+    } finally {
+      mine.busy = '';
+      if (work === mine) {
+        draw();
+        saveBar.refresh();
+      }
+    }
+    if (work === mine) area.scrollIntoView({ block: 'start' });
+  }
+  function draw() {
+    const types = new Map(form.forms.map((f) => [f.name, f.types]));
+    const fields = form.fields.filter((f) => f.fillBy === 'AI' && forMe(types.get(f.form)));
+    if (!fields.length) return area.replaceChildren();
+    const has = (f) => work.questions.some((q) => q.fieldId === f.fieldId);
+    const written = (f) => work.draft?.sections.some((s) => s.fieldId === f.fieldId) || work.draft?.skippedFields.includes(f.fieldId);
+    const go = (text, path, busy) => {
+      const button = el('button', { type: 'button', disabled: !!work.busy }, text);
+      button.addEventListener('click', () => ask(path, busy));
+      return button;
+    };
+    const status = el('p', { className: 'sub' }, work.busy || '');
+    status.setAttribute('role', 'status');
+
+    // 추가 질문은 따로 모아서 먼저 보여 준다
+    const rows = (f, more) => work.questions.flatMap((q, i) => (q.fieldId === f.fieldId && !!q.more === more ? [questionRow(q, i)] : []));
+    const cards = (more) => fields.flatMap((f) => {
+      const list = rows(f, more);
+      return list.length ? [el('div', { className: 'card' }, el('b', {}, f.label), ...list)] : [];
+    });
+    const extra = cards(true), first = cards(false), out = [el('h2', {}, '글쓰기')];
+    if (fields.every(written)) {
+      out.push(el('p', { className: 'sub lead' }, 'AI가 쓴 초안이에요. 노란 곳은 직접 채워야 해요. 고치기와 다시 쓰기는 다음 단계에서 만들 예정이에요.'),
+        ...fields.map(draftCard), fold('내가 쓴 답', '', false, ...first, ...extra), status);
+    } else if (!fields.every(has)) {
+      out.push(...first, ...extra, el('div', { className: 'card' }, el('b', {}, `글로 써야 하는 칸이 ${fields.length}개 있어요`),
+        el('ul', {}, ...fields.map((f) => el('li', {}, f.label))),
+        el('p', { className: 'sub' }, '질문에 짧게 답하면 AI가 초안을 써 드려요.'),
+        go('질문 만들기', 'questions', '질문을 만들고 있어요. 10초쯤 걸려요.'), status));
+    } else {
+      out.push(el('p', { className: 'warn lead' }, '여기 적은 답은 AI에 보내요. 이름, 주소, 연락처는 적지 마세요.'),
+        ...(extra.length ? [el('p', { className: 'lead' }, '조금만 더 알려 주세요. 모르면 비워 두어도 돼요.'), ...extra, fold('앞에서 쓴 답', '', false, ...first)] : first),
+        go('초안 만들기', 'drafts', '초안을 쓰고 검토하고 있어요. 길면 1분쯤 걸려요.'), status);
+    }
+    area.replaceChildren(...out);
+  }
+  return { area, draw };
+}
 
 // 양식에서 읽은 항목대로 그린다. 공고 종류에 따라 나누지 않는다
 function formResult(form, profile) {
@@ -289,18 +389,19 @@ function formResult(form, profile) {
 
   if (!form.applicantTypes) out.push(el('p', { className: 'card warn skipped' }, '예전 방식으로 읽은 양식이에요. 맨 아래에서 다시 올리면 신청 유형과 내 정보를 쓸 수 있어요.'));
 
-  // 유형을 바꾸면 이 두 곳만 다시 그린다. 적은 값은 work에 있어서 남는다
-  const documents = el('div'), fields = el('div');
+  // 유형을 바꾸면 이 세 곳만 다시 그린다. 적은 값은 work에 있어서 남는다
+  const documents = el('div'), fields = el('div'), writing = writingArea(form);
   function redraw() {
     documents.replaceChildren(...documentCards(form.documents));
     fields.replaceChildren(...formCards(form));
+    writing.draw();
   }
   redraw();
   out.push(...typeCard(form.applicantTypes ?? [], redraw),
     el('h2', {}, '필요 서류'), form.documents.length ? documents : el('p', { className: 'card sub' }, '필요 서류를 찾지 못했어요. 공고문을 함께 올려 주세요.'),
     ...commonCard(form, profile),
     el('h2', {}, '채울 칸'), form.fields.length ? fields : el('p', { className: 'card sub' }, '채울 칸을 찾지 못했어요. 신청서 양식을 함께 올려 주세요.'),
-    el('p', { className: 'sub' }, 'AI가 정리한 내용이라 틀릴 수 있어요. 내기 전에 공고문을 꼭 확인해 주세요. 초안 쓰기는 다음 단계에서 만들 예정이에요.'));
+    writing.area, el('p', { className: 'sub lead' }, 'AI가 정리한 내용이라 틀릴 수 있어요. 내기 전에 공고문을 꼭 확인해 주세요.'));
   return out;
 }
 
@@ -310,7 +411,8 @@ async function showDetail(id) {
   try {
     const t = await api('GET', '/api/threads/' + encodeURIComponent(id));
     if (location.hash !== '#' + id) return; // 기다리는 동안 다른 화면으로 넘어감
-    work = { id, updatedAt: t.updatedAt, type: t.answers?.applicantType ?? '', common: { ...t.profile, ...t.answers?.common }, values: { ...t.answers?.values }, dirty: false };
+    work = { id, updatedAt: t.updatedAt, type: t.answers?.applicantType ?? '', common: { ...t.profile, ...t.answers?.common }, values: { ...t.answers?.values },
+      questions: t.answers?.questions ?? [], replies: (t.answers?.questions ?? []).map((q) => q.answer), draft: t.drafts?.[0], busy: '', dirty: false };
     // 양식에 없는 프로필 값은 보내지 않는다
     for (const name of Object.keys(work.common)) if (!t.form?.fields.some((f) => f.common === name)) delete work.common[name];
     box.append(el('h1', {}, t.title), tag(t.status),

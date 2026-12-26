@@ -42,5 +42,7 @@ class ThreadDoc {
         this.content = content;
     }
 
+    Long getDocId() { return docId; }
+    int getVersion() { return version; }
     String getContent() { return content; }
 }

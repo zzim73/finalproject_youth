@@ -27,21 +27,32 @@ class ThreadDtos {
     record ThreadList(List<ThreadRow> items, String nextCursor) {
     }
 
-    /** 임시저장. updatedAt은 화면이 마지막으로 받은 값: 그 사이 다른 곳에서 바뀌었으면 저장하지 않는다 */
+    /**
+     * 임시저장. updatedAt은 화면이 마지막으로 받은 값: 그 사이 다른 곳에서 바뀌었으면 저장하지 않는다.
+     * replies는 저장된 질문과 같은 순서의 답. 보내지 않으면 예전 답을 그대로 둔다
+     */
     record AnswersRequest(@NotNull(message = "새로고침한 뒤 다시 저장해 주세요.") OffsetDateTime updatedAt, String applicantType,
-                          Map<String, String> common, Map<String, String> values) {
+                          Map<String, String> common, Map<String, String> values, List<String> replies) {
     }
 
     record AnswersSaved(OffsetDateTime updatedAt, JsonNode answers) {
     }
 
-    /** 상세. 양식을 올리기 전이면 form, 저장하기 전이면 answers가 null. profile은 아직 적지 않은 칸에 미리 넣어 줄 값 */
+    /** 질문이나 초안을 만들어 달라는 부탁. 답은 먼저 저장해 두고 부른다 */
+    record WriteRequest(@NotNull(message = "새로고침한 뒤 다시 시도해 주세요.") OffsetDateTime updatedAt) {
+    }
+
+    /** draft가 null이면 질문만 늘어난 것이다 */
+    record WriteResult(OffsetDateTime updatedAt, JsonNode answers, JsonNode draft) {
+    }
+
+    /** 상세. 양식을 올리기 전이면 form, 저장하기 전이면 answers가 null. profile은 아직 적지 않은 칸에 미리 넣어 줄 값, drafts는 최근 것부터 */
     record ThreadDetail(Long threadId, String itemId, String threadType, String title, String status,
                         OffsetDateTime createdAt, OffsetDateTime updatedAt, JsonNode form, JsonNode answers,
-                        Map<String, String> profile) {
-        static ThreadDetail from(DocThread t, JsonNode form, JsonNode answers, Map<String, String> profile) {
+                        Map<String, String> profile, List<JsonNode> drafts) {
+        static ThreadDetail from(DocThread t, JsonNode form, JsonNode answers, Map<String, String> profile, List<JsonNode> drafts) {
             return new ThreadDetail(t.getThreadId(), t.getItemId(), t.getThreadType(), t.getTitle(), t.getStatus(),
-                    t.getCreatedAt(), t.getUpdatedAt(), form, answers, profile);
+                    t.getCreatedAt(), t.getUpdatedAt(), form, answers, profile, drafts);
         }
     }
 }
