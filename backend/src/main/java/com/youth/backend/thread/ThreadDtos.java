@@ -1,10 +1,12 @@
 package com.youth.backend.thread;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import tools.jackson.databind.JsonNode;
 
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
 
 /** 문서 작성 스레드에서 주고받는 모양 (필드 이름은 팀 API 문서) */
 class ThreadDtos {
@@ -25,12 +27,21 @@ class ThreadDtos {
     record ThreadList(List<ThreadRow> items, String nextCursor) {
     }
 
-    /** 상세. form은 양식을 올리기 전이면 null이고, 입력값·초안은 5단계에서 더한다 */
+    /** 임시저장. updatedAt은 화면이 마지막으로 받은 값: 그 사이 다른 곳에서 바뀌었으면 저장하지 않는다 */
+    record AnswersRequest(@NotNull(message = "새로고침한 뒤 다시 저장해 주세요.") OffsetDateTime updatedAt, String applicantType,
+                          Map<String, String> common, Map<String, String> values) {
+    }
+
+    record AnswersSaved(OffsetDateTime updatedAt, JsonNode answers) {
+    }
+
+    /** 상세. 양식을 올리기 전이면 form, 저장하기 전이면 answers가 null. profile은 아직 적지 않은 칸에 미리 넣어 줄 값 */
     record ThreadDetail(Long threadId, String itemId, String threadType, String title, String status,
-                        OffsetDateTime createdAt, OffsetDateTime updatedAt, JsonNode form) {
-        static ThreadDetail from(DocThread t, JsonNode form) {
+                        OffsetDateTime createdAt, OffsetDateTime updatedAt, JsonNode form, JsonNode answers,
+                        Map<String, String> profile) {
+        static ThreadDetail from(DocThread t, JsonNode form, JsonNode answers, Map<String, String> profile) {
             return new ThreadDetail(t.getThreadId(), t.getItemId(), t.getThreadType(), t.getTitle(), t.getStatus(),
-                    t.getCreatedAt(), t.getUpdatedAt(), form);
+                    t.getCreatedAt(), t.getUpdatedAt(), form, answers, profile);
         }
     }
 }

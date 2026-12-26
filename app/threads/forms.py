@@ -14,6 +14,10 @@ LLM_NEEDS = 30       # 글자를 꺼내고 이만큼 안 남았으면 AI를 부�
 SECRET = ("주민등록번호", "주민번호", "외국인등록번호", "계좌번호")  # 받지도 저장하지도 않는 칸
 
 
+# 신청자 본인의 정보. 서식마다 되풀이되므로 화면에서 한 번만 묻는다
+Common = Literal["성명", "생년월일", "성별", "전화번호", "이메일", "주소"]
+
+
 # ── LLM이 채우는 모양 (thread_lab에서 시험한 이름 그대로) ──
 class 공고정보(BaseModel):
     이름: str | None
@@ -30,13 +34,16 @@ class 서류(BaseModel):
     구분: Literal["필수", "해당자", "선택"]
     해당_조건: str | None
     서식_파일: str | None
+    유형: list[str]
     근거: str
 
 
 class 칸(BaseModel):
     서식: str
     이름: str
-    종류: Literal["기본정보", "서술", "체크", "서명"]
+    종류: Literal["기본정보", "서술", "체크", "서명", "작성일"]
+    누구: Literal["신청자", "다른 사람"]
+    공통: Common | None
     분량: str | None
     안내: str | None
     항목: str | None
@@ -48,10 +55,12 @@ class 칸(BaseModel):
 class 서식정보(BaseModel):
     이름: str
     누가: str | None
+    유형: list[str]
 
 
 class Extraction(BaseModel):  # 맨 바깥 이름은 영어만 된다 (OpenAI 규칙)
     공고: 공고정보
+    신청_유형: list[str]
     필요_서류: list[서류]
     서식_목록: list[서식정보]
     작성할_칸: list[칸]
@@ -74,6 +83,7 @@ class Document(BaseModel):
     need: Literal["필수", "해당자", "선택"]
     condition: str | None  # 해당자일 때 누구인지
     formFile: str | None   # 올린 파일에 서식이 있으면 그 이름
+    types: list[str]       # 이 신청 유형만 낸다. 비어 있으면 유형과 상관없다
     basis: str
     verified: bool         # 근거 문장이 원문에 있는지. false면 화면에서 원문을 확인하라고 알린다
 
@@ -81,6 +91,7 @@ class Document(BaseModel):
 class Form(BaseModel):
     name: str
     who: str | None  # 일부만 내는 서식이면 누가 내는지
+    types: list[str]
 
 
 class Field(BaseModel):
@@ -88,7 +99,8 @@ class Field(BaseModel):
     form: str
     section: str | None
     label: str
-    kind: Literal["기본정보", "서술", "체크", "서명"]
+    kind: Literal["기본정보", "서술", "체크", "서명", "작성일"]
+    common: Common | None = None  # 신청자 본인의 되풀이되는 정보면 그 이름
     fillBy: Literal["USER", "AI", "SELF"]  # PROFILE은 값을 가진 Spring이 정한다
     maxLength: int | None
     lengthGuide: str | None
@@ -105,6 +117,7 @@ class Skipped(BaseModel):
 
 class ParsedForm(BaseModel):
     notice: Notice
+    applicantTypes: list[str]  # 신청할 때 하나만 고르는 유형. 없으면 빈 목록
     documents: list[Document]
     forms: list[Form]
     fields: list[Field]
@@ -126,14 +139,21 @@ PROMPT = """아래 <문서>들은 공고 한 건의 공고문과 서식 파일�
 - 서류제출 기간은 신청 뒤 뽑힌 사람만 따로 서류를 낼 때만 쓴다.
 - 목적: 무엇을 위한 공고인지 문서에 있는 내용으로 한 문장.
 
+신청_유형
+- 신청자가 신청할 때 하나만 골라 신청하는 계층이나 자격 유형의 이름(예: 대학생, 신혼부부 / 개인, 팀). 문서에 나온 말로 짧게 쓴다. 같은 뜻은 하나만 쓴다.
+- 본인·대리 같은 신청 방법, 소득 구간, 순위, 주택형, 가족 상황은 유형이 아니다. 유형이 나뉘지 않으면 빈 목록.
+
 필요_서류
 - 신청하거나 서류 제출 대상자가 됐을 때 내는 서류를 하나씩 나눠 모두 쓴다. "A 또는 B"도 A와 B를 따로 쓴다. 서류 표뿐 아니라 일정·신청 방법·유의사항에 적힌 서류도 찾는다. 선정·계약 뒤에만 내는 서류와 부적격 소명 서류는 뺀다.
 - 구분: 신청자 모두가 내면 "필수", 일부만 내면 "해당자"(해당_조건에 누구인지), 안 내도 되면 "선택".
+- 유형: "해당자" 서류 중 특정한 신청_유형만 내는 것이면 그 유형을 신청_유형에 쓴 글자 그대로 모두 쓴다. 대리 신청, 외국인 배우자처럼 어느 유형에나 생길 수 있는 상황이면 빈 목록. "필수"와 "선택"도 빈 목록.
 - 서식_파일: 그 서류의 서식이 들어 있는 <문서>의 파일 이름을 그대로 쓴다. 없으면 null.
 
 작성할_칸
 - 신청자가 서식에 직접 채우는 칸을 하나씩 나눠 빠짐없이 쓴다. "성명, 생년월일, 주소"처럼 묶지 않는다. 이름은 짧은 칸 이름만 쓴다(성명, 주소). 주민등록번호 칸도 빼지 않는다. 표에서 같은 줄이 되풀이되면 한 줄만 쓴다.
-- 종류: "서술"은 스스로 문장을 지어 써야 하는 칸만이다. 서명과 날인은 "서명", 보기를 고르는 칸은 "체크", 사진·설계도·날짜·금액을 포함한 나머지는 "기본정보"다.
+- 종류: "서술"은 스스로 문장을 지어 써야 하는 칸만이다. 서명과 날인은 "서명", 보기를 고르는 칸은 "체크", 서식을 쓰거나 내는 날을 적는 칸(서명 옆의 "년 월 일" 등)은 "작성일", 생년월일·창업일 같은 다른 날짜와 사진·설계도·금액을 포함한 나머지는 "기본정보"다.
+- 누구: 신청자 본인이나 본인의 회사·계획·집에 관한 칸이면 "신청자". 배우자, 예비배우자, 세대원, 대리인(수임인)처럼 신청자가 아닌 사람의 정보를 적는 칸이면 "다른 사람". 위임인은 신청자다. 동의자나 확약자는 신청자로 본다.
+- 공통: 신청자 본인의 성명, 생년월일, 성별, 전화번호(휴대전화와 연락처 포함), 이메일, 주소(자택과 주민등록상 주소 포함)를 적는 칸이면 그 이름을 고른다. 다른 사람의 것, 회사의 것, 관계나 직위는 null이다.
 - 항목: 그 칸이 들어 있는 표의 줄이나 단락 제목을 원문대로 쓴다(예: "기존 주택 처리 계획"). 없으면 null.
 - 안내: 서술 칸에 무엇을 쓰라고 적혀 있으면 원문 그대로 옮긴다. 없으면 null.
 - 분량: "500자 이내", "A4 1장"처럼 적힌 제한. 없으면 null.
@@ -142,7 +162,7 @@ PROMPT = """아래 <문서>들은 공고 한 건의 공고문과 서식 파일�
 - 참고: 서술 칸에만 쓴다. 그 칸에 적는 내용이 지켜야 할 조건이나 기한을 유의사항에서 찾아 원문 그대로 옮긴다. 줄이거나 이어 붙이지 않는다. 최대 3개, 없으면 빈 목록. 서명, 제출 방법, 처벌 안내는 뺀다.
 
 서식_목록
-- 작성할_칸에 나온 서식을 하나씩 쓴다. 이름은 작성할_칸의 "서식"과 글자까지 똑같이 쓴다. 누가: 모두 내면 null, 일부만 내거나 여러 서식 중 하나만 고르는 것이면 언제 내는지 짧게 쓴다.
+- 작성할_칸에 나온 서식을 하나씩 쓴다. 이름은 작성할_칸의 "서식"과 글자까지 똑같이 쓴다. 누가: 모두 내면 null, 일부만 내거나 여러 서식 중 하나만 고르는 것이면 언제 내는지 짧게 쓴다. 유형: 특정한 신청_유형만 내는 서식이면 그 유형을 글자 그대로, 아니면 빈 목록.
 
 심사_기준
 - 신청자가 쓴 글이나 계획을 평가하는 항목과 배점만 원문 그대로 하나씩 옮긴다. 소득이나 거주 기간 같은 순위·가점과 자격 조건은 넣지 않는다. 없으면 빈 목록."""
@@ -154,7 +174,9 @@ def norm(s: str | None) -> str:
 
 
 def _fill_by(c: 칸) -> str:
-    if c.종류 in ("서명", "체크") or any(x in norm(c.이름) for x in SECRET):
+    if c.종류 in ("서명", "체크", "작성일") or any(x in norm(c.이름) for x in SECRET):
+        return "SELF"
+    if c.종류 == "기본정보" and c.누구 == "다른 사람":  # 본인이 아닌 사람의 개인정보는 받지 않는다
         return "SELF"
     return "AI" if c.종류 == "서술" else "USER"
 
@@ -171,14 +193,24 @@ def _build(r: Extraction, source: str, names: dict[str, str], skipped: list[Skip
     def found(x: str | None) -> bool:
         return bool(norm(x)) and norm(x) in src
 
+    all_types = {norm(t): t for t in r.신청_유형 if norm(t)}
+
+    def types(found_types: list[str]) -> list[str]:
+        """목록에 없는 유형은 버린다. 모르는 채로 두면 서류가 숨겨질 수 있다. 모든 유형이 내면 유형과 상관없는 것이다"""
+        out = [t for k, t in all_types.items() if k in {norm(x) for x in found_types}]
+        return [] if len(out) == len(all_types) else out
+
     g = r.공고
     return ParsedForm(
         notice=Notice(title=g.이름, purpose=g.목적, applyStart=g.접수_시작, applyEnd=g.접수_끝,
                       applyMethods=g.신청_방법, docsStart=g.서류제출_시작, docsEnd=g.서류제출_끝),
+        applicantTypes=list(all_types.values()),
         documents=[Document(name=d.이름, need=d.구분, condition=d.해당_조건, formFile=names.get(d.서식_파일 or ""),
+                            types=types(d.유형) if d.구분 == "해당자" else [],
                             basis=d.근거, verified=found(d.근거)) for d in r.필요_서류],
-        forms=[Form(name=f.이름, who=f.누가) for f in r.서식_목록],
+        forms=[Form(name=f.이름, who=f.누가, types=types(f.유형)) for f in r.서식_목록],
         fields=[Field(fieldId=f"f{i}", form=c.서식, section=c.항목, label=c.이름, kind=c.종류, fillBy=_fill_by(c),
+                      common=c.공통 if _fill_by(c) == "USER" else None,
                       maxLength=_max_length(c.분량), lengthGuide=c.분량,
                       # 안내와 참고는 질문과 초안의 기준이 되므로 원문에 없으면 버린다
                       guide=c.안내 if found(c.안내) else None, when=c.쓰는_때, condition=c.조건,

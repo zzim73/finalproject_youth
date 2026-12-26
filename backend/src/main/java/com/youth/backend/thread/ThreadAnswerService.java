@@ -1,0 +1,107 @@
+package com.youth.backend.thread;
+
+import com.youth.backend.common.ApiException;
+import com.youth.backend.common.ErrorCode;
+import com.youth.backend.profile.ProfileService;
+import com.youth.backend.thread.ThreadDtos.AnswersRequest;
+import com.youth.backend.thread.ThreadDtos.AnswersSaved;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
+
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.regex.Pattern;
+
+/** 실무자: 신청 유형과 적은 값 임시저장, 프로필에 있는 값 꺼내 주기 */
+@Service
+public class ThreadAnswerService {
+    private static final int MAX_LENGTH = 500;
+    // Python의 llm.py와 같은 규칙: 생년월일 6자리 + 성별 숫자로 시작하는 7자리
+    private static final Pattern RRN = Pattern.compile(
+            "(?<!\\d)\\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\\d|3[01])\\s*[-–]?\\s*[1-8]\\d{6}(?!\\d)");
+    private static final Pattern ACCOUNT = Pattern.compile("(?:계좌|통장|은행|뱅크)[^\\d]{0,10}\\d[\\d-]{8,18}\\d");
+
+    private final DocThreadRepository threads;
+    private final ThreadDocRepository docs;
+    private final ProfileService profiles;
+    private final JsonMapper json;
+
+    ThreadAnswerService(DocThreadRepository threads, ThreadDocRepository docs, ProfileService profiles, JsonMapper json) {
+        this.threads = threads;
+        this.docs = docs;
+        this.profiles = profiles;
+        this.json = json;
+    }
+
+    /** 저장한 값. 아직 없으면 null */
+    JsonNode saved(Long threadId) {
+        return docs.findFirstByThreadIdAndDocTypeOrderByDocIdDesc(threadId, ThreadDoc.ANSWERS)
+                .map(d -> json.readTree(d.getContent())).orElse(null);
+    }
+
+    /** 프로필로 채울 수 있는 것. 이름, 전화번호, 상세 주소는 프로필에 없어서 스레드에서 묻는다 */
+    Map<String, String> fromProfile(Long userId) {
+        var profile = profiles.get(userId);
+        Map<String, String> out = new LinkedHashMap<>();
+        if (profile.birthDate() != null) out.put("생년월일", profile.birthDate().toString());
+        if (profile.gender() != null) out.put("성별", profile.gender());
+        return out;
+    }
+
+    @Transactional
+    AnswersSaved save(Long userId, Long threadId, AnswersRequest request) {
+        threads.lockUser(userId); // 두 화면에서 동시에 저장해도 하나씩 처리한다
+        DocThread thread = threads.findByThreadIdAndUserId(threadId, userId).orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND));
+        if (!thread.getUpdatedAt().toInstant().equals(request.updatedAt().toInstant())) throw new ApiException(ErrorCode.VERSION_CONFLICT);
+        JsonNode form = docs.findFirstByThreadIdAndDocTypeOrderByDocIdDesc(threadId, ThreadDoc.FORM)
+                .map(d -> json.readTree(d.getContent()))
+                .orElseThrow(() -> new ApiException(ErrorCode.INVALID_INPUT, "양식을 먼저 올려 주세요."));
+
+        ObjectNode answers = json.createObjectNode();
+        answers.put("applicantType", type(form, request.applicantType()));
+        fill(answers.putObject("common"), request.common(), fields(form, true));
+        fill(answers.putObject("values"), request.values(), fields(form, false));
+
+        String content = json.writeValueAsString(answers);
+        docs.findFirstByThreadIdAndDocTypeOrderByDocIdDesc(threadId, ThreadDoc.ANSWERS).ifPresentOrElse(
+                d -> d.rewrite(content),
+                () -> docs.save(new ThreadDoc(threadId, ThreadDoc.ANSWERS, 1, content, null)));
+        thread.touch();
+        return new AnswersSaved(thread.getUpdatedAt(), answers);
+    }
+
+    /** 고르지 않았으면 null */
+    private static String type(JsonNode form, String type) {
+        if (type == null || type.isBlank()) return null;
+        for (JsonNode t : form.path("applicantTypes")) if (t.asString().equals(type)) return type;
+        throw new ApiException(ErrorCode.INVALID_INPUT);
+    }
+
+    /** 값을 받아도 되는 칸(USER)만 모은다: 저장할 이름 → 칸 이름. common이면 여러 서식이 함께 쓰는 값 */
+    private static Map<String, String> fields(JsonNode form, boolean common) {
+        Map<String, String> out = new HashMap<>();
+        for (JsonNode f : form.path("fields")) {
+            String shared = f.path("common").asString("");
+            if (!"USER".equals(f.path("fillBy").asString("")) || shared.isEmpty() == common) continue;
+            out.put(common ? shared : f.path("fieldId").asString(), f.path("label").asString(""));
+        }
+        return out;
+    }
+
+    private static void fill(ObjectNode to, Map<String, String> values, Map<String, String> allowed) {
+        if (values == null) return;
+        values.forEach((key, value) -> {
+            String label = allowed.get(key);
+            if (label == null || value == null) throw new ApiException(ErrorCode.INVALID_INPUT); // 서명, 주민등록번호 칸도 여기서 막힌다
+            if (value.length() > MAX_LENGTH) throw new ApiException(ErrorCode.INVALID_INPUT, "한 칸에 " + MAX_LENGTH + "자까지 적을 수 있어요.");
+            // 법인등록번호는 주민등록번호와 모양이 같아서 그 칸은 넘어간다
+            if (!label.contains("법인") && RRN.matcher(value).find() || ACCOUNT.matcher(value).find())
+                throw new ApiException(ErrorCode.INVALID_INPUT, "주민등록번호와 계좌번호는 저장하지 않아요. 원본 양식에 직접 적어 주세요.");
+            to.put(key, value.strip()); // 지운 값도 빈 글자로 남겨, 프로필 값이 다시 채워지지 않게 한다
+        });
+    }
+}

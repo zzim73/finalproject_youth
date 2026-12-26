@@ -23,12 +23,15 @@ public class ThreadService {
     private final DocThreadRepository threads;
     private final ItemRepository items;
     private final ThreadDocRepository docs;
+    private final ThreadAnswerService answers;
     private final JsonMapper json;
 
-    public ThreadService(DocThreadRepository threads, ItemRepository items, ThreadDocRepository docs, JsonMapper json) {
+    public ThreadService(DocThreadRepository threads, ItemRepository items, ThreadDocRepository docs,
+                         ThreadAnswerService answers, JsonMapper json) {
         this.threads = threads;
         this.items = items;
         this.docs = docs;
+        this.answers = answers;
         this.json = json;
     }
 
@@ -64,7 +67,7 @@ public class ThreadService {
         DocThread thread = threads.findByThreadIdAndUserId(threadId, userId).orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND));
         var form = docs.findFirstByThreadIdAndDocTypeOrderByDocIdDesc(threadId, ThreadDoc.FORM)
                 .map(d -> json.readTree(d.getContent())).orElse(null);
-        return ThreadDetail.from(thread, form);
+        return ThreadDetail.from(thread, form, answers.saved(threadId), answers.fromProfile(userId));
     }
 
     private static ApiException onlyHousing() {

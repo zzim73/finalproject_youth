@@ -15,7 +15,7 @@ NOTICE = dict(title="공고", purpose=None, applyStart=None, applyEnd=None, appl
 
 def field(id, **more):
     return dict(fieldId=id, form="신청서", section=None, label="신청 사유", kind="서술", fillBy="AI", maxLength=None,
-                lengthGuide=None, guide=None, when="항상", condition=None, notes=[]) | more
+                lengthGuide=None, guide=None, when="항상", condition=None, notes=[], common=None) | more
 
 
 def ask_for(*ids):

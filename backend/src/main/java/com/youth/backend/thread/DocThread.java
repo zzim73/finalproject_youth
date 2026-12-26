@@ -7,6 +7,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
 import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
 
 /** DB thread 표의 한 줄 = 문서 작성 스레드 하나. Java에 이미 Thread가 있어서 이름을 다르게 지었다 */
 @Entity
@@ -36,9 +37,11 @@ public class DocThread {
         this.title = title.length() <= TITLE_MAX ? title : title.substring(0, TITLE_MAX - 1) + "…";
     }
 
-    /** 내용이 바뀌었을 때: 목록에서 맨 위로 온다 */
+    /** 내용이 바뀌었을 때: 목록에서 맨 위로 오고, 저장 완료였으면 작성 중으로 돌아간다 */
     void touch() {
-        this.updatedAt = OffsetDateTime.now();
+        // DB는 백만분의 1초까지만 저장한다. 맞춰 두지 않으면 다음 저장 때 다른 시각으로 보인다
+        this.updatedAt = OffsetDateTime.now().truncatedTo(ChronoUnit.MICROS);
+        this.status = "OPEN";
     }
 
     public Long getThreadId() { return threadId; }

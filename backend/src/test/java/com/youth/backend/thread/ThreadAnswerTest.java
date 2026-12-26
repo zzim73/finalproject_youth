@@ -1,0 +1,133 @@
+package com.youth.backend.thread;
+
+import com.jayway.jsonpath.JsonPath;
+import com.youth.backend.user.User;
+import com.youth.backend.user.UserRepository;
+import jakarta.persistence.EntityManager;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/** 가상 인물의 값을 임시저장해 본다. DB는 끝나면 되돌린다 */
+@SpringBootTest
+@AutoConfigureMockMvc
+@Transactional
+class ThreadAnswerTest {
+    static final String FORM = """
+            {"applicantTypes":["대학생","청년"],"fields":[
+              {"fieldId":"f1","label":"성명","fillBy":"USER","common":"성명"},
+              {"fieldId":"f2","label":"확약자 성명","fillBy":"USER","common":"성명"},
+              {"fieldId":"f3","label":"기업명","fillBy":"USER","common":null},
+              {"fieldId":"f4","label":"법인등록번호","fillBy":"USER","common":null},
+              {"fieldId":"f5","label":"주민등록번호","fillBy":"SELF","common":null}]}""";
+
+    @Autowired MockMvc mvc;
+    @Autowired UserRepository users;
+    @Autowired JdbcClient db;
+    @Autowired EntityManager em;
+    RequestPostProcessor me, other;
+    long thread;
+
+    @BeforeEach
+    void 양식을_올린_스레드() {
+        Long id = users.saveAndFlush(new User("answer-me@example.com", "시험", "hash")).getUserId();
+        me = loggedIn(id);
+        other = loggedIn(users.saveAndFlush(new User("answer-other@example.com", "시험", "hash")).getUserId());
+        db.sql("insert into user_profile (user_id, birth_date, gender, email_alert, updated_at) values (?, '2000-01-02', '여성', false, now())").param(id).update();
+        thread = db.sql("insert into thread (user_id, thread_type, title, status) values (?, 'HOUSING', '시험', 'DONE') returning thread_id")
+                .param(id).query(Long.class).single();
+        db.sql("insert into thread_doc (thread_id, version, doc_type, content) values (?, 1, 'FORM', ?)").params(thread, FORM).update();
+    }
+
+    static RequestPostProcessor loggedIn(Long id) {
+        return authentication(UsernamePasswordAuthenticationToken.authenticated(id, null, List.of()));
+    }
+
+    /** 앞의 저장을 DB에 쓰고 새로 읽게 한다: 실제로는 요청마다 따로 읽는다 */
+    String detail() throws Exception {
+        em.flush();
+        em.clear();
+        return mvc.perform(get("/api/threads/" + thread).with(me)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    }
+
+    ResultActions save(RequestPostProcessor who, String updatedAt, String type, String common, String values) throws Exception {
+        String body = "{\"updatedAt\":\"%s\",\"applicantType\":%s,\"common\":%s,\"values\":%s}".formatted(updatedAt, type, common, values);
+        return mvc.perform(put("/api/threads/" + thread + "/answers").with(who).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    String now() throws Exception {
+        return JsonPath.read(detail(), "$.updatedAt");
+    }
+
+    @Test
+    void 저장한_값이_남고_이어서_고친다() throws Exception {
+        String before = detail();
+        assertThat((Object) JsonPath.read(before, "$.answers")).isNull();
+        assertThat((String) JsonPath.read(before, "$.profile.생년월일")).isEqualTo("2000-01-02");
+
+        String first = save(me, now(), "\"청년\"", "{\"성명\":\" 홍길동 \"}", "{\"f3\":\"가상 회사\"}").andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String after = detail();
+        assertThat((String) JsonPath.read(after, "$.answers.applicantType")).isEqualTo("청년");
+        assertThat((String) JsonPath.read(after, "$.answers.common.성명")).isEqualTo("홍길동");
+        assertThat((String) JsonPath.read(after, "$.answers.values.f3")).isEqualTo("가상 회사");
+        assertThat((String) JsonPath.read(after, "$.status")).isEqualTo("OPEN"); // 저장 완료였어도 고치면 작성 중
+
+        // 응답으로 받은 시각으로 바로 이어서 저장할 수 있다
+        save(me, JsonPath.read(first, "$.updatedAt"), "null", "{\"성명\":\"\"}", "{}").andExpect(status().isOk());
+        after = detail();
+        assertThat((Object) JsonPath.read(after, "$.answers.applicantType")).isNull();
+        assertThat((String) JsonPath.read(after, "$.answers.common.성명")).isEmpty();
+        assertThat(db.sql("select count(*) from thread_doc where thread_id = ? and doc_type = 'ANSWERS'").param(thread).query(Long.class).single()).isEqualTo(1);
+    }
+
+    @Test
+    void 다른_곳에서_먼저_고쳤으면_막는다() throws Exception {
+        String old = now();
+        save(me, old, "null", "{}", "{\"f3\":\"먼저\"}").andExpect(status().isOk());
+        em.flush();
+        em.clear();
+        save(me, old, "null", "{}", "{\"f3\":\"나중\"}").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
+        assertThat((String) JsonPath.read(detail(), "$.answers.values.f3")).isEqualTo("먼저");
+    }
+
+    @Test
+    void 받으면_안_되는_값은_저장하지_않는다() throws Exception {
+        String at = now();
+        save(other, at, "null", "{}", "{}").andExpect(status().isNotFound());
+        save(me, at, "null", "{}", "{\"f5\":\"900101-1234567\"}").andExpect(status().isBadRequest()); // 직접 작성할 칸
+        save(me, at, "null", "{}", "{\"f1\":\"홍길동\"}").andExpect(status().isBadRequest());         // 공통으로 받는 칸
+        save(me, at, "null", "{\"성명\":\"홍길동 900101-1234567\"}", "{}").andExpect(status().isBadRequest());
+        save(me, at, "null", "{}", "{\"f3\":\"국민은행 123456-78-901234\"}").andExpect(status().isBadRequest());
+        save(me, at, "null", "{}", "{\"f3\":\"" + "가".repeat(501) + "\"}").andExpect(status().isBadRequest());
+        save(me, at, "\"없는 유형\"", "{}", "{}").andExpect(status().isBadRequest());
+        assertThat((Object) JsonPath.read(detail(), "$.answers")).isNull();
+
+        save(me, at, "null", "{}", "{\"f4\":\"110111-1234567\"}").andExpect(status().isOk()); // 법인등록번호는 받는다
+    }
+
+    @Test
+    void 양식이_없으면_저장할_수_없다() throws Exception {
+        db.sql("delete from thread_doc where thread_id = ?").param(thread).update();
+        save(me, now(), "null", "{}", "{}").andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("양식을 먼저 올려 주세요."));
+    }
+}

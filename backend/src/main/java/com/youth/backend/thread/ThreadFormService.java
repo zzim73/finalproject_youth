@@ -66,10 +66,11 @@ public class ThreadFormService {
         }
     }
 
-    /** 새 양식은 칸 번호가 새로 매겨지므로, 예전 양식과 거기에 적은 답을 함께 비운다 */
+    /** 새 양식은 칸 번호가 새로 매겨지므로, 예전 양식과 거기에 적은 답, 초안을 함께 비운다 */
     private void replace(Long userId, Long threadId, String form, String saved) {
+        threads.lockUser(userId); // 답을 저장하는 중이면 끝난 뒤에 바꾼다
         DocThread thread = requireMine(userId, threadId);
-        docs.deleteTypes(threadId, List.of(ThreadDoc.FORM, ThreadDoc.ANSWERS));
+        docs.deleteTypes(threadId, List.of(ThreadDoc.FORM, ThreadDoc.ANSWERS, ThreadDoc.DRAFT));
         docs.save(new ThreadDoc(threadId, ThreadDoc.FORM, 1, form, saved));
         thread.touch();
         threads.save(thread);

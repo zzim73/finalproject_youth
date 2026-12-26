@@ -29,16 +29,18 @@ FORM = hwpx("성명", "주민등록번호", "신청 사유(500자 이내)", "현
 
 
 def cell(name, kind, **more):
-    base = dict(서식="신청서", 이름=name, 종류=kind, 분량=None, 안내=None, 항목=None, 쓰는_때="항상", 조건=None, 참고=[])
+    base = dict(서식="신청서", 이름=name, 종류=kind, 분량=None, 안내=None, 항목=None, 쓰는_때="항상", 조건=None, 참고=[],
+                누구="신청자", 공통=None)
     return forms.칸(**(base | more))
 
 
 RESULT = forms.Extraction(
     공고=forms.공고정보(이름="공고", 목적=None, 접수_시작=None, 접수_끝=None, 신청_방법=[], 서류제출_시작=None, 서류제출_끝=None),
+    신청_유형=["대학생", "신혼부부"],
     필요_서류=[
-        forms.서류(이름="등본", 구분="필수", 해당_조건=None, 서식_파일="파일1.hwpx", 근거="주민등록표등본 1부를 반드시 제출"),
-        forms.서류(이름="초본", 구분="필수", 해당_조건=None, 서식_파일=None, 근거="원문에 없는 말")],
-    서식_목록=[forms.서식정보(이름="신청서", 누가=None)],
+        forms.서류(이름="등본", 구분="필수", 해당_조건=None, 서식_파일="파일1.hwpx", 유형=[], 근거="주민등록표등본 1부를 반드시 제출"),
+        forms.서류(이름="초본", 구분="필수", 해당_조건=None, 서식_파일=None, 유형=["대학생"], 근거="원문에 없는 말")],
+    서식_목록=[forms.서식정보(이름="신청서", 누가=None, 유형=[])],
     작성할_칸=[
         cell("성명", "기본정보"), cell("주민등록 번호", "기본정보"), cell("서명", "서명"),
         cell("신청 사유", "서술", 분량="500자 이내", 안내="현재 주거 상황과 옮겨야 하는 사유", 참고=["지어낸 참고"])],
@@ -66,6 +68,18 @@ class FormsTest(unittest.TestCase):
         self.assertEqual((reason["maxLength"], reason["notes"]), (500, []))
         self.assertTrue(reason["guide"])
         self.assertEqual(body["criteria"], [])
+
+    def test_본인_칸만_받고_유형은_목록에_있는_것만(self):
+        cells = [cell("성명", "기본정보", 공통="성명"), cell("수임인 성명", "기본정보", 누구="다른 사람", 공통="성명"),
+                 cell("년 월 일", "작성일"), cell("창업일", "기본정보")]
+        docs = [forms.서류(이름=str(t), 구분=need, 해당_조건=None, 서식_파일=None, 유형=t, 근거="") for need, t in
+                (("해당자", ["대학 생"]), ("해당자", ["대학생", "신혼부부"]), ("해당자", ["없는 유형"]), ("필수", ["대학생"]))]
+        llm.ask.side_effect = lambda *a: (RESULT.model_copy(update={"작성할_칸": cells, "필요_서류": docs}), USAGE)
+        body = self.send(("신청서.hwpx", FORM)).json()
+        self.assertEqual([(f["fillBy"], f["common"]) for f in body["fields"]],
+                         [("USER", "성명"), ("SELF", None), ("SELF", None), ("USER", None)])
+        self.assertEqual([d["types"] for d in body["documents"]], [["대학생"], [], [], []])
+        self.assertEqual(body["applicantTypes"], ["대학생", "신혼부부"])
 
     def test_비밀값이_틀리면_막는다(self):
         self.assertEqual(self.send(("신청서.hwpx", FORM), headers={}).status_code, 401)

@@ -149,13 +149,13 @@ class ThreadFormTest {
     }
 
     @Test
-    void 다시_올리면_예전_결과와_답을_비운다() throws Exception {
+    void 다시_올리면_예전_결과와_답과_초안을_비운다() throws Exception {
         upload(me, file("a.hwp")).andExpect(status().isOk());
-        db.sql("insert into thread_doc (thread_id, version, doc_type, content) values (?, 1, 'ANSWERS', '{}')").param(thread).update();
+        db.sql("insert into thread_doc (thread_id, version, doc_type, content) values (?, 1, 'ANSWERS', '{}'), (?, 1, 'DRAFT', '{}')").params(thread, thread).update();
 
         code = 502; // 읽기에 실패하면 예전 것을 그대로 둔다
         upload(me, file("b.hwp")).andExpect(status().isBadGateway());
-        assertThat(types()).containsExactlyInAnyOrder("FORM", "ANSWERS");
+        assertThat(types()).containsExactlyInAnyOrder("FORM", "ANSWERS", "DRAFT");
 
         code = 200;
         reply = FORM.replace("성명", "이름");

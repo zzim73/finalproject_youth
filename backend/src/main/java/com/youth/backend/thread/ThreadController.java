@@ -1,5 +1,7 @@
 package com.youth.backend.thread;
 
+import com.youth.backend.thread.ThreadDtos.AnswersRequest;
+import com.youth.backend.thread.ThreadDtos.AnswersSaved;
 import com.youth.backend.thread.ThreadDtos.OpenRequest;
 import com.youth.backend.thread.ThreadDtos.OpenResponse;
 import com.youth.backend.thread.ThreadDtos.ThreadDetail;
@@ -11,6 +13,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -26,10 +29,12 @@ import java.util.List;
 public class ThreadController {
     private final ThreadService threads;
     private final ThreadFormService forms;
+    private final ThreadAnswerService answers;
 
-    public ThreadController(ThreadService threads, ThreadFormService forms) {
+    public ThreadController(ThreadService threads, ThreadFormService forms, ThreadAnswerService answers) {
         this.threads = threads;
         this.forms = forms;
+        this.answers = answers;
     }
 
     /** 새로 만들면 201, 이미 있던 스레드를 열면 200 */
@@ -50,10 +55,16 @@ public class ThreadController {
         return threads.get(userId, id);
     }
 
-    /** 양식 올리기. 읽어 낸 항목과 필요 서류를 돌려준다. 다시 올리면 예전 결과와 답은 지워진다 */
+    /** 양식 올리기. 읽어 낸 항목과 필요 서류를 돌려준다. 다시 올리면 예전 결과와 답, 초안은 지워진다 */
     @PostMapping("/{id:\\d{1,18}}/form")
     JsonNode upload(@AuthenticationPrincipal Long userId, @PathVariable Long id,
                     @RequestParam(required = false) List<MultipartFile> files) {
         return forms.upload(userId, id, files);
+    }
+
+    /** 임시저장: 신청 유형과 적은 값을 통째로 바꿔 저장한다 */
+    @PutMapping("/{id:\\d{1,18}}/answers")
+    AnswersSaved save(@AuthenticationPrincipal Long userId, @PathVariable Long id, @Valid @RequestBody AnswersRequest request) {
+        return answers.save(userId, id, request);
     }
 }
