@@ -1,0 +1,22 @@
+/* 문서 작성 스레드. 나중에 채팅 옆 패널로 옮기려고 #thread 안에만 적용한다 */
+body { margin: 0; background: #e9edf8; }
+#thread { box-sizing: border-box; max-width: 460px; min-height: 100vh; margin: 0 auto; padding: 24px 20px; background: #f5f7fd; color: #333; font: 15px/1.6 'Noto Sans KR', sans-serif; overflow-wrap: anywhere; }
+#thread h1 { margin: 0 0 4px; font-size: 20px; }
+#thread h2 { margin: 28px 0 10px; font-size: 16px; }
+#thread p { margin: 0; }
+#thread .sub { color: #666; font-size: 14px; }
+#thread .card { display: block; box-sizing: border-box; width: 100%; margin: 0 0 10px; padding: 14px 16px; border: 1px solid #d5dcf5; border-radius: 12px; background: #fff; color: inherit; font: inherit; text-align: left; text-decoration: none; }
+#thread a.card:hover { border-color: #4a63d9; }
+#thread .card b { display: block; font-weight: 500; }
+#thread .tag { display: inline-block; margin-right: 6px; padding: 1px 9px; border-radius: 10px; background: #e4e9fb; color: #3d54c4; font-size: 13px; }
+#thread .tag.done { background: #dcf3e7; color: #12693f; }
+#thread button { margin-top: 10px; padding: 8px 16px; border: 0; border-radius: 18px; background: #4a63d9; color: #fff; font: inherit; font-size: 14px; cursor: pointer; }
+#thread button:hover { background: #3d54c4; }
+#thread button:disabled { opacity: .5; cursor: default; }
+#thread .error { margin: 0 0 12px; padding: 12px 14px; border-radius: 10px; background: #fdecec; color: #a12626; }
+#thread .error a { color: inherit; font-weight: 700; }
+#thread .error:empty { display: none; }
+#thread dl.card { display: grid; grid-template-columns: 84px 1fr; gap: 8px 12px; margin: 0; }
+#thread dt { color: #666; }
+#thread dd { margin: 0; }
+#thread :focus-visible { outline: 2px solid #1f3fc4; outline-offset: 2px; }
