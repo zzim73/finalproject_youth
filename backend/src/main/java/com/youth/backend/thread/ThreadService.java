@@ -12,6 +12,7 @@ import com.youth.backend.thread.ThreadDtos.ThreadRow;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.json.JsonMapper;
 
 /** 실무자: 스레드 열기, 내 목록, 내 스레드 상세 */
 @Service
@@ -21,10 +22,14 @@ public class ThreadService {
 
     private final DocThreadRepository threads;
     private final ItemRepository items;
+    private final ThreadDocRepository docs;
+    private final JsonMapper json;
 
-    public ThreadService(DocThreadRepository threads, ItemRepository items) {
+    public ThreadService(DocThreadRepository threads, ItemRepository items, ThreadDocRepository docs, JsonMapper json) {
         this.threads = threads;
         this.items = items;
+        this.docs = docs;
+        this.json = json;
     }
 
     record Opened(OpenResponse thread, boolean created) {
@@ -56,8 +61,10 @@ public class ThreadService {
 
     /** 남의 스레드도 없는 것과 똑같이 답한다. 그 번호가 있다는 것도 알려 주지 않으려고 */
     ThreadDetail get(Long userId, Long threadId) {
-        return threads.findByThreadIdAndUserId(threadId, userId).map(ThreadDetail::from)
-                .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND));
+        DocThread thread = threads.findByThreadIdAndUserId(threadId, userId).orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND));
+        var form = docs.findFirstByThreadIdAndDocTypeOrderByDocIdDesc(threadId, ThreadDoc.FORM)
+                .map(d -> json.readTree(d.getContent())).orElse(null);
+        return ThreadDetail.from(thread, form);
     }
 
     private static ApiException onlyHousing() {

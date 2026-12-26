@@ -1,6 +1,7 @@
 package com.youth.backend.thread;
 
 import jakarta.validation.constraints.NotBlank;
+import tools.jackson.databind.JsonNode;
 
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -24,12 +25,12 @@ class ThreadDtos {
     record ThreadList(List<ThreadRow> items, String nextCursor) {
     }
 
-    /** 상세. 양식·입력값·초안은 업로드를 만들 때 더한다 */
+    /** 상세. form은 양식을 올리기 전이면 null이고, 입력값·초안은 5단계에서 더한다 */
     record ThreadDetail(Long threadId, String itemId, String threadType, String title, String status,
-                        OffsetDateTime createdAt, OffsetDateTime updatedAt) {
-        static ThreadDetail from(DocThread t) {
+                        OffsetDateTime createdAt, OffsetDateTime updatedAt, JsonNode form) {
+        static ThreadDetail from(DocThread t, JsonNode form) {
             return new ThreadDetail(t.getThreadId(), t.getItemId(), t.getThreadType(), t.getTitle(), t.getStatus(),
-                    t.getCreatedAt(), t.getUpdatedAt());
+                    t.getCreatedAt(), t.getUpdatedAt(), form);
         }
     }
 }

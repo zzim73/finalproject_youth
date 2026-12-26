@@ -36,7 +36,7 @@ def cell(name, kind, **more):
 RESULT = forms.Extraction(
     공고=forms.공고정보(이름="공고", 목적=None, 접수_시작=None, 접수_끝=None, 신청_방법=[], 서류제출_시작=None, 서류제출_끝=None),
     필요_서류=[
-        forms.서류(이름="등본", 구분="필수", 해당_조건=None, 서식_파일=None, 근거="주민등록표등본 1부를 반드시 제출"),
+        forms.서류(이름="등본", 구분="필수", 해당_조건=None, 서식_파일="파일1.hwpx", 근거="주민등록표등본 1부를 반드시 제출"),
         forms.서류(이름="초본", 구분="필수", 해당_조건=None, 서식_파일=None, 근거="원문에 없는 말")],
     서식_목록=[forms.서식정보(이름="신청서", 누가=None)],
     작성할_칸=[
@@ -69,6 +69,18 @@ class FormsTest(unittest.TestCase):
 
     def test_비밀값이_틀리면_막는다(self):
         self.assertEqual(self.send(("신청서.hwpx", FORM), headers={}).status_code, 401)
+        llm.ask.assert_not_called()
+
+    def test_파일_이름은_AI에_보내지_않고_결과에는_되돌린다(self):
+        r = self.send(("신청서_홍길동.hwpx", FORM))
+        self.assertNotIn("홍길동", str(llm.ask.call_args))
+        self.assertIn("파일1.hwpx", llm.ask.call_args.args[1])
+        self.assertEqual([d["formFile"] for d in r.json()["documents"]], ["신청서_홍길동.hwpx", None])
+
+    def test_글자를_꺼내다_시간을_다_쓰면_AI를_부르지_않는다(self):
+        with patch.object(forms, "TIMEOUT", forms.LLM_NEEDS - 1):
+            r = self.send(("신청서.hwpx", FORM))
+        self.assertEqual((r.status_code, r.json()["detail"]["code"]), (400, "INVALID_INPUT"))
         llm.ask.assert_not_called()
 
     def test_못_읽는_파일은_빼고_진행한다(self):

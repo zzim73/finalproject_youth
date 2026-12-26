@@ -1,5 +1,6 @@
 """양식 읽기: 글자 꺼내기(코드) → 항목·필요 서류 정리(LLM 1번) → 원문 대조(코드)"""
 import re
+import time
 import unicodedata
 from typing import Literal
 
@@ -8,7 +9,8 @@ from pydantic import BaseModel
 from . import extract, llm
 
 MAX_CHARS = 400_000  # shortcut: 넘으면 거절. 더 긴 공고가 나오면 나눠서 읽기
-TIMEOUT = 110        # Spring은 120초까지 기다린다
+TIMEOUT = 110        # 글자 꺼내기까지 합친 시간. Spring은 120초까지 기다린다
+LLM_NEEDS = 30       # 글자를 꺼내고 이만큼 안 남았으면 AI를 부르지 않는다
 SECRET = ("주민등록번호", "주민번호", "외국인등록번호", "계좌번호")  # 받지도 저장하지도 않는 칸
 
 
@@ -140,7 +142,7 @@ PROMPT = """아래 <문서>들은 공고 한 건의 공고문과 서식 파일�
 - 참고: 서술 칸에만 쓴다. 그 칸에 적는 내용이 지켜야 할 조건이나 기한을 유의사항에서 찾아 원문 그대로 옮긴다. 줄이거나 이어 붙이지 않는다. 최대 3개, 없으면 빈 목록. 서명, 제출 방법, 처벌 안내는 뺀다.
 
 서식_목록
-- 작성할_칸에 나온 서식을 하나씩 쓴다. 이름은 작성할_칸의 "서식"과 글자까지 똑같이 쓴다. 누가: 모두 내면 null, 일부만 내거나 여러 서식 중 하나만 고르는 것이면 언제 내는지 짧게 쓴다. 파일 이름에 적힌 말도 참고한다.
+- 작성할_칸에 나온 서식을 하나씩 쓴다. 이름은 작성할_칸의 "서식"과 글자까지 똑같이 쓴다. 누가: 모두 내면 null, 일부만 내거나 여러 서식 중 하나만 고르는 것이면 언제 내는지 짧게 쓴다.
 
 심사_기준
 - 신청자가 쓴 글이나 계획을 평가하는 항목과 배점만 원문 그대로 하나씩 옮긴다. 소득이나 거주 기간 같은 순위·가점과 자격 조건은 넣지 않는다. 없으면 빈 목록."""
@@ -162,8 +164,8 @@ def _max_length(text: str | None) -> int | None:
     return int(m[1].replace(",", "")) if m else None
 
 
-def _build(r: Extraction, source: str, skipped: list[Skipped], usage: llm.Usage) -> ParsedForm:
-    """원문과 대조하면서 돌려줄 모양으로 바꾼다"""
+def _build(r: Extraction, source: str, names: dict[str, str], skipped: list[Skipped], usage: llm.Usage) -> ParsedForm:
+    """원문과 대조하면서 돌려줄 모양으로 바꾼다. names: AI에 보낸 이름 → 올린 이름"""
     src = norm(source)
 
     def found(x: str | None) -> bool:
@@ -173,7 +175,7 @@ def _build(r: Extraction, source: str, skipped: list[Skipped], usage: llm.Usage)
     return ParsedForm(
         notice=Notice(title=g.이름, purpose=g.목적, applyStart=g.접수_시작, applyEnd=g.접수_끝,
                       applyMethods=g.신청_방법, docsStart=g.서류제출_시작, docsEnd=g.서류제출_끝),
-        documents=[Document(name=d.이름, need=d.구분, condition=d.해당_조건, formFile=d.서식_파일,
+        documents=[Document(name=d.이름, need=d.구분, condition=d.해당_조건, formFile=names.get(d.서식_파일 or ""),
                             basis=d.근거, verified=found(d.근거)) for d in r.필요_서류],
         forms=[Form(name=f.이름, who=f.누가) for f in r.서식_목록],
         fields=[Field(fieldId=f"f{i}", form=c.서식, section=c.항목, label=c.이름, kind=c.종류, fillBy=_fill_by(c),
@@ -188,10 +190,14 @@ def _build(r: Extraction, source: str, skipped: list[Skipped], usage: llm.Usage)
 
 def parse(files: list[tuple[str, bytes]]) -> ParsedForm:
     """files: [(파일 이름, 내용)]. 읽을 수 있는 파일이 하나라도 있으면 진행한다"""
-    docs, skipped = [], []
-    for name, data in files:
+    start, docs, names, skipped = time.monotonic(), [], {}, []
+    for i, (name, data) in enumerate(files, 1):
         try:
-            docs.append(f'<문서 파일="{name}">\n{extract.view(extract.read(name, data))}\n</문서>')
+            text = extract.view(extract.read(name, data))
+            # 파일 이름에 사람 이름이 들어 있을 수 있어 AI에는 번호로 바꿔 보낸다
+            alias = f"파일{i}.{name.rsplit('.', 1)[-1].lower()}"
+            names[alias] = name
+            docs.append(f'<문서 파일="{alias}">\n{text}\n</문서>')
         except extract.FormError as e:
             skipped.append(Skipped(file=name, reason=e.message))
     if not docs:
@@ -199,5 +205,8 @@ def parse(files: list[tuple[str, bytes]]) -> ParsedForm:
     source = "\n".join(docs)
     if len(source) > MAX_CHARS:
         raise extract.FormError("INVALID_INPUT", "올린 문서가 너무 길어요. 신청에 필요한 파일만 올려 주세요.")
-    result, usage = llm.ask(PROMPT, source, Extraction, "medium", TIMEOUT)
-    return _build(result, llm.mask(source), skipped, usage)
+    left = TIMEOUT - (time.monotonic() - start)
+    if left < LLM_NEEDS:
+        raise extract.FormError("INVALID_INPUT", "파일을 읽는 데 너무 오래 걸려요. PDF 대신 한글 파일로 올리거나 파일 수를 줄여 주세요.")
+    result, usage = llm.ask(PROMPT, source, Extraction, "medium", left)
+    return _build(result, llm.mask(source), names, skipped, usage)

@@ -20,3 +20,14 @@ body { margin: 0; background: #e9edf8; }
 #thread dt { color: #666; }
 #thread dd { margin: 0; }
 #thread :focus-visible { outline: 2px solid #1f3fc4; outline-offset: 2px; }
+#thread .tag.ai { background: #dcf3e7; color: #12693f; }
+#thread .tag.self { background: #eee; color: #555; }
+#thread .warn { color: #8a5200; font-size: 14px; }
+#thread form.card input { display: block; width: 100%; margin-top: 12px; font: inherit; font-size: 14px; }
+#thread .card ul { margin: 8px 0 0; padding-left: 18px; }
+#thread .card li { margin-bottom: 6px; }
+#thread .file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#thread .skipped { margin-top: 14px; }
+#thread .group { margin-top: 12px; }
+#thread details form.card { margin: 14px 0 0; padding: 14px 0 0; border: 0; border-top: 1px solid #d5dcf5; border-radius: 0; }
+#thread summary { cursor: pointer; font-weight: 500; }

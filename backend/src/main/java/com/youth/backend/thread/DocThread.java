@@ -36,6 +36,11 @@ public class DocThread {
         this.title = title.length() <= TITLE_MAX ? title : title.substring(0, TITLE_MAX - 1) + "…";
     }
 
+    /** 내용이 바뀌었을 때: 목록에서 맨 위로 온다 */
+    void touch() {
+        this.updatedAt = OffsetDateTime.now();
+    }
+
     public Long getThreadId() { return threadId; }
     public Long getUserId() { return userId; }
     public String getItemId() { return itemId; }
