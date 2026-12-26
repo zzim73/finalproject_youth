@@ -11,11 +11,12 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from .config import FRONTEND, SITE
-from .routes import assistant, chat, proxy
+from .routes import assistant, chat, proxy, threads
 
 app = FastAPI(title="청년몽땅 AI")
 app.include_router(chat.router)
 app.include_router(assistant.router)
+app.include_router(threads.router)
 app.include_router(proxy.router)
 # 마운트는 등록 순서대로 매칭되니 /ai 를 / 보다 먼저
 app.mount("/ai", StaticFiles(directory=FRONTEND / "ai", html=True), name="ai")
