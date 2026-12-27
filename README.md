@@ -23,6 +23,7 @@ site/         원본 사이트 복제본    (git 제외, build_site.py 로 생�
 python3 -m venv --prompt youth .venv       # 처음 한 번 (켜면 (youth) 표시)
 source .venv/bin/activate                  # 가상환경 켜기
 pip install -r requirements.txt            # 패키지 설치
+playwright install --only-shell chromium   # 서류 찾기용 브라우저 (처음 한 번)
 # 받은 data/ 폴더를 프로젝트 루트에 넣고
 .venv/bin/python crawler/mirror.py         # 원본 CSS·이미지 → site/resource/ (처음 한 번)
 .venv/bin/python crawler/build_site.py     # data/ + templates → site/
@@ -42,6 +43,13 @@ cd backend && ./gradlew bootRun                         # http://localhost:8080 
 - 화면은 `localhost`로 연다 (`127.0.0.1`로 열면 로그인이 안 이어진다).
 - 예전에 만든 `site/`가 있으면 `build_site.py`를 다시 돌려야 홈에 비서와 새 로그인 연결이 나온다.
 - 시험: `cd backend && ./gradlew test` (공용 DB에 연결하고, 시험이 끝나면 되돌린다)
+
+서류 찾기는 아직 화면에 연결하지 않았고, 정책 번호로 따로 돌려 본다 (`.env`에 `OPENAI_API_KEY`, `OPENAI_MODEL`, `TAVILY_API_KEY`, `DATABASE_URL` 필요).
+
+```bash
+.venv/bin/python -m app.docs.graph 20260929005400113652   # 필요한 서류와 양식이 나온다
+.venv/bin/python -m unittest discover tests                # 시험 (인터넷·DB 없이)
+```
 
 데이터를 새로 모을 때만: `.venv/bin/python crawler/crawl.py` (약 1시간, 중단 후 재실행 시 이어받기)
 

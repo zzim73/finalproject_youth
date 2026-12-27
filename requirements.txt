@@ -7,3 +7,6 @@ duckdb
 pandas
 pyarrow
 psycopg[binary]
+playwright
+langgraph
+langchain-openai
