@@ -1,0 +1,31 @@
+"""출처 고르기: 질문을 보고 어느 출처에서 찾을지 LLM이 정한다. 문서 점수는 매기지 않는다"""
+from .llm import chat
+from .schemas import Message, Role, SourceChoice, SourceGroup
+
+MAX_GROUPS = 3   # 출처마다 보장하는 자리를 합쳐도 상위 10개를 넘지 않는 수
+
+SYSTEM = f"""너는 질문을 보고 어느 자료에서 찾을지 고르는 도구야.
+
+[자료]
+- {SourceGroup.POLICY}: 정부·지자체의 청년 지원 제도. 일자리, 주거, 교육, 금융, 복지, 문화 분야의 지원금, 대출, 서비스, 프로그램
+- {SourceGroup.RECRUIT}: 기관의 직원·인턴 채용공고
+- {SourceGroup.TRAINING}: 학원 등 훈련기관의 직업훈련 과정
+- {SourceGroup.CULTURE}: 공연, 전시, 축제, 체험 같은 개별 문화행사
+- {SourceGroup.HOUSING}: 공공임대·공공분양 주택의 모집 공고
+
+[규칙]
+- 답이 있을 만한 자료를 관련이 큰 순서로 고른다. 분명하면 하나만, 애매하면 {MAX_GROUPS}개까지 고른다.
+- 같은 분야라도 지원 제도를 찾는지, 개별 공고·과정·행사를 찾는지 구분한다. 둘 다일 수 있으면 둘 다 고른다.
+- 어느 자료와도 관련이 없으면 없음이라고 쓴다.
+- 질문에 답하지 말고, 자료 이름만 쉼표로 구분해 출력한다."""
+
+
+def parse_groups(text: str) -> list[SourceGroup]:
+    """아는 이름만 남긴다. 비어 있으면 고르지 못한 것이고, 그때는 전체에서 찾는다"""
+    names = [name.strip() for name in text.split(",")]
+    return [SourceGroup(name) for name in dict.fromkeys(names) if name in list(SourceGroup)][:MAX_GROUPS]
+
+
+def choose_sources(query: str) -> SourceChoice:
+    reply = chat(SYSTEM, [Message(role=Role.USER, content=f"[질문]\n{query}")])
+    return SourceChoice(groups=parse_groups(reply.text), input_tokens=reply.input_tokens, output_tokens=reply.output_tokens)

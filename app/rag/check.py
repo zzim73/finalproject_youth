@@ -1,0 +1,60 @@
+"""LLM과 모델 없이 도는 자가 점검: .venv/bin/python -m app.rag.check"""
+from datetime import date
+
+import numpy as np
+
+from .answer import age_on, cited_hits, describe_hit, describe_profile
+from .route import parse_groups
+from .schemas import DocMeta, Document, Eligibility, Profile, Round, SearchHit, Source, SourceGroup, Verdict
+from .search import Bm25, fill_seats, grams, is_past_policy, merge, top
+
+
+def main() -> None:
+    assert grams("청년 수당") == ["청년", "년수", "수당"]
+    assert grams("a") == []
+    assert np.flatnonzero(Bm25(["청년 수당 안내", "행복주택 공고", "수당"]).scores("행복 주택")).tolist() == [1]
+    assert top(np.array([1.0, 3.0, 2.0]), np.array([True, False, True])) == [2, 0]
+    assert merge([[5, 7], [7, 9]]) == [7, 5, 9]   # 두 순위에 모두 있는 문서가 먼저
+
+    crowd = list(range(20))
+    assert fill_seats(crowd, [], set()) == crowd[:10]
+    assert fill_seats(crowd, [crowd], set()) == crowd[:10]
+    # 전체 순위에 없는 출처도 3자리는 받고, 전체 10자리는 넘지 않는다
+    assert fill_seats(crowd, [crowd, [90, 91, 92, 93]], set()) == [0, 1, 2, 3, 4, 5, 6, 90, 91, 92]
+    # 지난 정책은 가장 높은 하나만 남고, 빈자리와 보장 자리는 다음 순위가 채운다
+    assert fill_seats(crowd, [crowd], {1, 2, 5}) == [0, 1, 3, 4, 6, 7, 8, 9, 10, 11]
+    assert fill_seats(crowd, [crowd, [90, 91, 92, 93]], {0, 1, 2, 90}) == [0, 3, 4, 5, 6, 7, 8, 91, 92, 93]
+
+    def past(source: Source, number: str, end: date | None) -> bool:
+        doc = Document(doc_id="", source=source, item_ids=[f"{source}:{number}"], text="", meta=DocMeta(apply_end=end))
+        return is_past_policy(doc, date(2026, 12, 23))
+
+    assert past(Source.POLICY, "20250315005400210612", date(2025, 4, 1))
+    assert not past(Source.POLICY, "20260315005400210612", date(2026, 4, 1))   # 올해 등록
+    assert not past(Source.POLICY, "20250315005400210612", date(2026, 12, 23))   # 오늘까지 신청
+    assert not past(Source.POLICY, "20250315005400210612", None)
+    assert not past(Source.RECRUIT, "307819", date(2025, 4, 1))
+
+    assert parse_groups("정책, 채용,정책") == [SourceGroup.POLICY, SourceGroup.RECRUIT]
+    assert parse_groups("없음") == []
+    assert len(parse_groups("정책,채용,훈련,주택")) == 3
+
+    birthday = date(2000, 12, 23)
+    assert age_on(birthday, date(2026, 12, 22)) == 25
+    assert age_on(birthday, date(2026, 12, 23)) == 26
+    text = describe_profile(Profile(birthDate=birthday, hasWorkHistory=False), date(2026, 12, 23))
+    assert "2000" not in text and "만 나이: 26" in text and "일한 경험: 없음" in text and "학력: 모름" in text
+
+    hits = [
+        SearchHit(doc_id=f"d{n}", item_ids=[f"i{n}"], title="", url=None, text="본문",
+                  rounds=[Round(item_id=f"i{n}", start=date(2027, 1, 5), end=None)])
+        for n in range(1, 4)
+    ]
+    assert [h.doc_id for h in cited_hits("가[3] 나[1, 3] 다[9] 라[0]", hits)] == ["d3", "d1"]
+    shown = describe_hit(1, hits[0], [Verdict(item_id="i1", status=Eligibility.UNMET), Verdict(item_id="i2", status=Eligibility.MET)])
+    assert "2027-01-05" in shown and "미충족" in shown and "i2" not in shown
+    print("통과")
+
+
+if __name__ == "__main__":
+    main()

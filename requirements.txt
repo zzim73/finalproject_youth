@@ -7,3 +7,4 @@ duckdb
 pandas
 pyarrow
 psycopg[binary]
+sentence-transformers
