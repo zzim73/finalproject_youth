@@ -3,9 +3,10 @@
 const SPRING = 'http://localhost:8080';
 // shortcut: 챗봇과 비서가 공고를 넘겨주기 전까지 쓰는 임시 버튼. 내 컴퓨터 DB의 가상 공고(docs/local_seed.sql)
 const TEST_ITEMS = [
-  ['housing_rent:test-iksan-1', '익산 행복주택 1단지'],
-  ['housing_rent:test-iksan-2', '익산 행복주택 2단지 (1단지와 같은 공고)'],
-  ['housing_rent:test-gwangju-1', '광주첨단 행복주택 (창업인)'],
+  ['housing_rent:test-iksan-1', 'HOUSING', '익산 행복주택 1단지'],
+  ['housing_rent:test-iksan-2', 'HOUSING', '익산 행복주택 2단지 (1단지와 같은 공고)'],
+  ['housing_rent:test-gwangju-1', 'HOUSING', '광주첨단 행복주택 (창업인)'],
+  ['policy:test-1', 'POLICY', '청년 정책'],
 ];
 // Spring의 업로드 제한과 같은 값. Spring이 다시 확인한다
 const MAX_FILES = 10, MAX_MB = 1, MAX_TOTAL_MB = 10;
@@ -51,13 +52,13 @@ function mine(text, ...more) {
   return el('div', { className: 'msg user' }, el('div', { className: 'talk' }, el('p', { className: 'bubble' }, text), ...more));
 }
 
-function openCard([itemId, name]) {
+function openCard([itemId, threadType, name]) {
   const button = el('button', { type: 'button' }, '스레드 열기');
   button.addEventListener('click', async () => {
     button.disabled = true;
     error.textContent = '';
     try {
-      location.hash = (await api('POST', '/api/threads', { itemId, threadType: 'HOUSING' })).threadId;
+      location.hash = (await api('POST', '/api/threads', { itemId, threadType })).threadId;
     } catch (err) {
       explain(err);
       button.disabled = false;

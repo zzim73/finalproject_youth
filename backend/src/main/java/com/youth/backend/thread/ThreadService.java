@@ -17,7 +17,7 @@ import tools.jackson.databind.json.JsonMapper;
 /** 실무자: 스레드 열기, 내 목록, 내 스레드 상세 */
 @Service
 public class ThreadService {
-    private static final String HOUSING = "HOUSING";
+    private static final String HOUSING = "HOUSING", POLICY = "POLICY";
     private static final int MAX_SIZE = 50;
 
     private final DocThreadRepository threads;
@@ -43,16 +43,15 @@ public class ThreadService {
     /** 같은 공고의 내 스레드가 있으면 그것을, 없으면 새로 만들어 연다 */
     @Transactional
     Opened open(Long userId, OpenRequest request) {
-        // shortcut: 주거 공고만. 정책으로 넓힐 때 종류와 공고를 묶는 기준을 더한다
-        if (!HOUSING.equals(request.threadType())) throw onlyHousing();
         Item item = items.findById(request.itemId()).orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND));
-        if (!item.getSource().startsWith("housing_")) throw onlyHousing();
+        String type = typeOf(item);
+        if (!type.equals(request.threadType())) throw new ApiException(ErrorCode.INVALID_INPUT, "공고와 문서 종류가 맞지 않아요.");
 
         threads.lockUser(userId);
         return threads.findSameNotice(userId, item.getItemId())
                 .map(t -> new Opened(new OpenResponse(t.getThreadId(), t.getStatus()), false))
                 .orElseGet(() -> {
-                    DocThread t = threads.save(new DocThread(userId, item.getItemId(), HOUSING, item.getTitle()));
+                    DocThread t = threads.save(new DocThread(userId, item.getItemId(), type, item.getTitle()));
                     return new Opened(new OpenResponse(t.getThreadId(), t.getStatus()), true);
                 });
     }
@@ -72,8 +71,13 @@ public class ThreadService {
         return ThreadDetail.from(thread, form, answers.saved(threadId), answers.fromProfile(userId), drafts.list(threadId));
     }
 
-    private static ApiException onlyHousing() {
-        return new ApiException(ErrorCode.INVALID_INPUT, "지금은 주거 공고만 문서를 만들 수 있어요.");
+    /** 공고의 출처로 정하는 문서 종류. 채용, 훈련, 문화행사는 아직 열지 않는다 */
+    private static String typeOf(Item item) {
+        return switch (item.getSource()) {
+            case "housing_rent", "housing_sale" -> HOUSING;
+            case "policy" -> POLICY;
+            default -> throw new ApiException(ErrorCode.INVALID_INPUT, "지금은 주거 공고와 청년 정책만 문서를 만들 수 있어요.");
+        };
     }
 
     private static int number(String text) {

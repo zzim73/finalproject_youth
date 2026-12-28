@@ -45,6 +45,7 @@ class ThreadApiTest {
         house("t:a2", "A", "같은 공고의 다른 단지");
         house("t:b1", "B", "다른 공고");
         item("t:p1", "policy", "정책");
+        item("t:r1", "recruit", "채용 공고");
     }
 
     RequestPostProcessor loggedIn(String email) {
@@ -67,7 +68,11 @@ class ThreadApiTest {
     }
 
     int opened(RequestPostProcessor who, String itemId, int status) throws Exception {
-        String body = open(who, itemId, "HOUSING").andExpect(status().is(status))
+        return opened(who, itemId, "HOUSING", status);
+    }
+
+    int opened(RequestPostProcessor who, String itemId, String type, int status) throws Exception {
+        String body = open(who, itemId, type).andExpect(status().is(status))
                 .andExpect(jsonPath("$.status").value("OPEN")).andReturn().getResponse().getContentAsString();
         return JsonPath.read(body, "$.threadId");
     }
@@ -79,6 +84,15 @@ class ThreadApiTest {
         assertEquals(first, opened(me, "t:a2", 200)); // 같은 공고의 다른 단지
         assertNotEquals(first, opened(me, "t:b1", 201));
         assertNotEquals(first, opened(other, "t:a1", 201)); // 회원마다 따로
+    }
+
+    @Test
+    void 정책도_하나만_만든다() throws Exception {
+        int first = opened(me, "t:p1", "POLICY", 201);
+        assertEquals(first, opened(me, "t:p1", "POLICY", 200));
+        assertNotEquals(first, opened(other, "t:p1", "POLICY", 201));
+        mvc.perform(get("/api/threads/" + first).with(me)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.threadType").value("POLICY")).andExpect(jsonPath("$.itemId").value("t:p1"));
     }
 
     @Test
@@ -106,7 +120,10 @@ class ThreadApiTest {
     @Test
     void 잘못된_요청() throws Exception {
         open(me, "t:p1", "HOUSING").andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value("지금은 주거 공고만 문서를 만들 수 있어요."));
+                .andExpect(jsonPath("$.message").value("공고와 문서 종류가 맞지 않아요."));
+        open(me, "t:a1", "POLICY").andExpect(status().isBadRequest());
+        open(me, "t:r1", "POLICY").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("지금은 주거 공고와 청년 정책만 문서를 만들 수 있어요."));
         open(me, "t:a1", "COVER_LETTER").andExpect(status().isBadRequest());
         open(me, "", "HOUSING").andExpect(status().isBadRequest());
         open(me, "t:none", "HOUSING").andExpect(status().isNotFound());

@@ -21,7 +21,7 @@ public class DocThread {
 
     private Long userId;
     private String itemId;     // 처음 고른 단지. 같은 공고의 다른 단지도 이 스레드를 함께 쓴다
-    private String threadType; // HOUSING
+    private String threadType; // HOUSING 주거 공고 / POLICY 청년 정책
     private String title;
     private String status = "OPEN"; // OPEN 작성 중 / DONE 저장 완료
     private OffsetDateTime createdAt = OffsetDateTime.now().truncatedTo(ChronoUnit.MICROS);
