@@ -39,6 +39,7 @@ class ThreadAnswerTest {
               {"fieldId":"f3","label":"기업명","fillBy":"USER","common":null},
               {"fieldId":"f4","label":"법인등록번호","fillBy":"USER","common":null},
               {"fieldId":"f6","label":"법인명","fillBy":"USER","common":null},
+              {"fieldId":"f7","label":"법인 등록번호","fillBy":"USER","common":null},
               {"fieldId":"f5","label":"주민등록번호","fillBy":"SELF","common":null}]}""";
 
     @Autowired MockMvc mvc;
@@ -127,6 +128,9 @@ class ThreadAnswerTest {
 
         save(me, at, "null", "{}", "{\"f6\":\"110111-1234567\"}").andExpect(status().isBadRequest()); // 법인명 등 다른 칸은 막는다
         save(me, at, "null", "{}", "{\"f4\":\"110111-1234567\"}").andExpect(status().isOk()); // 법인등록번호는 받는다
+        save(me, now(), "null", "{}", "{\"f7\":\"110111-1234567\"}").andExpect(status().isOk()); // 띄어 쓴 칸도 받는다
+        save(me, now(), "null", "{}", "{\"f3\":\"농협은행 2026-12-26-123456\"}").andExpect(status().isBadRequest()); // 날짜로 시작하는 계좌번호
+        save(me, now(), "null", "{}", "{\"f3\":\"은행 대출 상담 2026-12-26\"}").andExpect(status().isOk()); // 날짜는 계좌번호가 아니다
     }
 
     @Test

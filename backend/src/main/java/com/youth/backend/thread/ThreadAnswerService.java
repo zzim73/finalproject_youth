@@ -26,7 +26,8 @@ public class ThreadAnswerService {
     // Python의 llm.py와 같은 규칙: 생년월일 6자리 + 성별 숫자로 시작하는 7자리
     private static final Pattern RRN = Pattern.compile(
             "(?<!\\d)\\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\\d|3[01])\\s*[-–]?\\s*[1-8]\\d{6}(?!\\d)");
-    private static final Pattern ACCOUNT = Pattern.compile("(?:계좌|통장|은행|뱅크)[^\\d]{0,10}\\d[\\d-]{8,18}\\d");
+    private static final Pattern ACCOUNT = Pattern.compile("(?:계좌|통장|은행|뱅크)[^\\d]{0,10}"
+            + "(?!(?:19|20)\\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01])(?!-?\\d))\\d[\\d-]{8,18}\\d"); // 2026-12-26 같은 날짜는 뺀다
 
     private final DocThreadRepository threads;
     private final ThreadDocRepository docs;
@@ -168,8 +169,8 @@ public class ThreadAnswerService {
     /** where는 어디가 문제인지 알려 줄 말. 적은 값은 안내에 넣지 않는다 */
     private static void check(String where, String value, int max) {
         if (value.length() > max) throw new ApiException(ErrorCode.INVALID_INPUT, where + "에는 " + max + "자까지 적을 수 있어요.");
-        // 법인등록번호는 주민등록번호와 모양이 같아서 그 칸은 넘어간다
-        if (!where.contains("법인등록번호") && RRN.matcher(value).find() || ACCOUNT.matcher(value).find())
+        // 법인등록번호는 주민등록번호와 모양이 같아서 그 칸은 넘어간다. 양식마다 띄어쓰기가 다르다
+        if (!where.replaceAll("\\s", "").contains("법인등록번호") && RRN.matcher(value).find() || ACCOUNT.matcher(value).find())
             throw new ApiException(ErrorCode.INVALID_INPUT, where + "에 주민등록번호나 계좌번호 같은 숫자가 있어요. 저장하지 않으니 지우고, 원본 양식에 직접 적어 주세요.");
     }
 }

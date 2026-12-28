@@ -130,6 +130,10 @@ class LlmTest(unittest.TestCase):
         for secret in ("1234567", "901234", "456789", "5678", "a@example.com"):
             self.assertNotIn(secret, out)
         self.assertIn("2026-12-26", out)
+        for account in ("계좌번호:\n123456-78-901234", "계좌번호 1234-56-78-901234", "농협은행 2026-12-26-123456"):
+            with self.subTest(account):
+                self.assertIn("[계좌번호 가림]", llm.mask(account))
+                self.assertNotIn("901234", llm.mask(account))
 
     def test_클라이언트는_시간이_달라도_하나만_만든다(self):
         llm._client.cache_clear()
