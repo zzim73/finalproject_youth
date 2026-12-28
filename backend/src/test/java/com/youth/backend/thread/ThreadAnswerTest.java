@@ -116,9 +116,11 @@ class ThreadAnswerTest {
         save(other, at, "null", "{}", "{}").andExpect(status().isNotFound());
         save(me, at, "null", "{}", "{\"f5\":\"900101-1234567\"}").andExpect(status().isBadRequest()); // 직접 작성할 칸
         save(me, at, "null", "{}", "{\"f1\":\"홍길동\"}").andExpect(status().isBadRequest());         // 공통으로 받는 칸
-        save(me, at, "null", "{\"성명\":\"홍길동 900101-1234567\"}", "{}").andExpect(status().isBadRequest());
+        save(me, at, "null", "{\"성명\":\"홍길동 900101-1234567\"}", "{}").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.startsWith("'성명' 칸에 주민등록번호"))); // 어느 칸인지 알려 준다
         save(me, at, "null", "{}", "{\"f3\":\"국민은행 123456-78-901234\"}").andExpect(status().isBadRequest());
-        save(me, at, "null", "{}", "{\"f3\":\"" + "가".repeat(501) + "\"}").andExpect(status().isBadRequest());
+        save(me, at, "null", "{}", "{\"f3\":\"" + "가".repeat(501) + "\"}").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("'기업명' 칸에는 500자까지 적을 수 있어요."));
         save(me, at, "\"없는 유형\"", "{}", "{}").andExpect(status().isBadRequest());
         assertThat((Object) JsonPath.read(detail(), "$.answers")).isNull();
 

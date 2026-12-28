@@ -22,12 +22,16 @@ def ask_for(*ids):
     return drafts.Questions(질문들=[drafts.질문(칸=i, 칸이_묻는_것="", 질문=f"{i} 질문", 예시="예: 예시") for i in ids])
 
 
+def confirm_for(*ids):
+    return drafts.Confirms(질문들=[drafts.확인질문(칸=i, 빠진_것="", 질문=f"{i} 맞나요?") for i in ids])
+
+
 def text(**by):
     return drafts.Draft(초안=[drafts.글(칸=i, 핵심="", 글=t) for i, t in by.items()])
 
 
-def checked(**bad):
-    return drafts.Review(검토=[drafts.확인(칸=i, 지어낸_내용=b, 빠진_답=[], 고칠_점=[]) for i, b in bad.items()])
+def checked(more=(), **bad):
+    return drafts.Review(검토=[drafts.확인(칸=i, 지어낸_내용=b, 빠진_답=[], 고칠_점=[], 더_알려_주면_좋은_것=list(more)) for i, b in bad.items()])
 
 
 class DraftsTest(unittest.TestCase):
@@ -52,10 +56,10 @@ class DraftsTest(unittest.TestCase):
         for path in ("/questions", "/drafts"):
             self.assertEqual(self.send(path, [], headers={}, answers=[]).status_code, 401)
 
-    def test_질문은_칸마다_최대_3개이고_없는_칸은_기본_질문(self):
+    def test_질문은_칸마다_하나이고_없는_칸은_기본_질문(self):
         r = self.send("/questions", [ask_for("f1", "f1", "f1", "f1", "f9")],
                       fields=[field("f1"), field("f2"), field("f3", fillBy="USER")])
-        self.assertEqual([q["fieldId"] for q in r.json()["questions"]], ["f1", "f1", "f1", "f2"])
+        self.assertEqual([q["fieldId"] for q in r.json()["questions"]], ["f1", "f2"])
         self.assertEqual(r.json()["questions"][0]["example"], "예시")
 
     def test_서술_칸이_없으면_LLM을_부르지_않는다(self):
@@ -63,13 +67,37 @@ class DraftsTest(unittest.TestCase):
         self.assertEqual(r.json()["questions"], [])
         self.assertEqual(self.draft([], fields=[field("f1", fillBy="USER")])["sections"], [])
 
-    def test_답이_부족하면_초안_대신_추가_질문(self):
-        out = self.draft([ask_for("f1", "f1", "f1", "f1")])
-        self.assertEqual((len(out["questions"]), out["sections"]), (3, []))
+    def test_초안_전에_칸마다_최대_3개를_확인받는다(self):
+        out = self.draft([confirm_for("f2", "f1", "f1", "f1", "f1", "f9")], fields=[field("f1"), field("f2")])
+        self.assertEqual(([q["fieldId"] for q in out["questions"]], out["sections"]), (["f1", "f1", "f1", "f2"], []))
+
+    def test_확인받지_않은_짐작은_글쓰기에_넘기지_않는다(self):
+        answers = [dict(fieldId="f1", question=q, answer=a) for q, a in
+                   [("무엇인가요?", "가계부 앱"), ("5분 걸리나요?", "네"), ("그래프도 있나요?", "아니요"), ("알림도 있나요?", "")]]
+        out = self.draft([text(f1="가계부 앱입니다. 5분이면 됩니다."), checked(f1=[])], asked=True, answers=answers)
+        for call in self.ask.call_args_list:
+            self.assertIn("5분 걸리나요?", call.args[1])
+            self.assertNotIn("그래프", call.args[1])
+            self.assertNotIn("알림", call.args[1])
+        self.assertTrue(all(c["passed"] for c in out["review"]))  # "네"라고 한 질문의 숫자는 지어낸 것이 아니다
+
+    def test_답이_넉넉한데_짧으면_다시_쓴다(self):
+        answers = [dict(fieldId="f1", question=f"{i}인가요?", answer="네") for i in range(drafts.ENOUGH)]
+        long = "가" * drafts.LENGTH[0]
+        out = self.draft([text(f1="짧음"), checked(f1=[]), text(f1=long), checked(f1=[])], asked=True, answers=answers)
+        self.assertEqual(out["sections"][0]["text"], long)
+        self.draft([text(f1="짧음"), checked(f1=[])], asked=True, answers=answers[:1])  # 재료가 적으면 억지로 늘리지 않는다
+        self.draft([text(f1="짧음"), checked(f1=[])], asked=True, answers=answers, fields=[field("f1", maxLength=100)])
+
+    def test_짧은_글에만_더_알려_줄_것을_붙인다(self):
+        out = self.draft([text(f1="f1 글"), checked(f1=[], more=["가", "나", "다"])], asked=True)
+        self.assertEqual((out["review"][-1]["criterion"], out["review"][-1]["details"]), (drafts.MORE, ["가", "나"]))
+        out = self.draft([text(f1="가" * drafts.LENGTH[0]), checked(f1=[], more=["가"])], asked=True)
+        self.assertEqual(len(out["review"]), 3)
 
     def test_문장_속_칸_번호는_칸_이름으로_바꾼다(self):
         q = drafts.질문(칸="f1", 칸이_묻는_것="", 질문="f2에서 소개한 것과 [f1]는 같나요? f99, f2 칸로", 예시="예: f2")
-        out = self.draft([drafts.Questions(질문들=[q])], fields=[field("f1"), field("f2", label="소개")])["questions"][0]
+        out = self.send("/questions", [drafts.Questions(질문들=[q])], fields=[field("f1"), field("f2", label="소개")]).json()["questions"][0]
         self.assertEqual(out["question"], "'소개' 칸에서 소개한 것과 '신청 사유' 칸은 같나요? f99, '소개' 칸으로")
         self.assertEqual(out["example"], "'소개' 칸")
         out = self.draft([text(f1="f1 글"), checked(f1=["f1의 내용"]), text(f1="f1 글"), checked(f1=["f1의 내용"])], asked=True)
@@ -86,6 +114,12 @@ class DraftsTest(unittest.TestCase):
         out = self.draft([text(f1="가"), checked(f1=["가"]), text(f1="나"), checked(f1=["나"])], asked=True)
         self.assertEqual((self.ask.call_count, out["sections"][0]["text"]), (4, "나"))
         self.assertEqual([c["passed"] for c in out["review"]], [False, True, True])
+
+    def test_다시_쓰다가_실패하면_앞의_초안을_준다(self):
+        first = [text(f1="가"), checked(f1=["가"])]
+        for rest in ([llm.LlmError("x")], [text(f1="나"), llm.LlmError("x")]):
+            out = self.draft(first + rest, asked=True)
+            self.assertEqual((out["sections"][0]["text"], out["review"][0]["details"]), ("가", ["가"]))
 
     def test_시간이_모자라면_다시_쓰지_않는다(self):
         with patch.object(drafts, "TIMEOUT", drafts.REWRITE_NEEDS):
@@ -119,7 +153,7 @@ class DraftsTest(unittest.TestCase):
             self.assertEqual((r.status_code, r.json()["detail"]["code"]), (502, "AI_FAILED"))
 
     def test_답_모양의_이름은_영어(self):
-        for shape in (drafts.Questions, drafts.Draft, drafts.Review):
+        for shape in (drafts.Questions, drafts.Confirms, drafts.Draft, drafts.Review):
             self.assertRegex(shape.__name__, r"^[a-zA-Z0-9_-]+$")
 
 

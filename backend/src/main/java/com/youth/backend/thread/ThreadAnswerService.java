@@ -108,7 +108,7 @@ public class ThreadAnswerService {
         texts.forEach((id, text) -> {
             ObjectNode section = sections.get(id);
             if (section == null || text == null) throw new ApiException(ErrorCode.INVALID_INPUT);
-            check("", text, MAX_TEXT);
+            check("초안", text, MAX_TEXT);
             // 고친 글은 AI가 검토하지 않았으므로 표시해 둔다
             if (!text.equals(section.path("text").asString(""))) section.put("text", text).put("edited", true);
         });
@@ -132,7 +132,7 @@ public class ThreadAnswerService {
         if (replies.size() != questions.size()) throw new ApiException(ErrorCode.INVALID_INPUT);
         for (int i = 0; i < replies.size(); i++) {
             String text = replies.get(i) == null ? "" : replies.get(i).strip();
-            check("", text, MAX_REPLY);
+            check("질문의 답", text, MAX_REPLY);
             ((ObjectNode) questions.get(i)).put("answer", text);
         }
     }
@@ -144,13 +144,13 @@ public class ThreadAnswerService {
         throw new ApiException(ErrorCode.INVALID_INPUT);
     }
 
-    /** 값을 받아도 되는 칸(USER)만 모은다: 저장할 이름 → 칸 이름. common이면 여러 서식이 함께 쓰는 값 */
+    /** 값을 받아도 되는 칸(USER)만 모은다: 저장할 이름 → 화면에 보이는 칸 이름. common이면 여러 서식이 함께 쓰는 값 */
     private static Map<String, String> fields(JsonNode form, boolean common) {
         Map<String, String> out = new HashMap<>();
         for (JsonNode f : form.path("fields")) {
             String shared = f.path("common").asString("");
             if (!"USER".equals(f.path("fillBy").asString("")) || shared.isEmpty() == common) continue;
-            out.put(common ? shared : f.path("fieldId").asString(), f.path("label").asString(""));
+            out.put(common ? shared : f.path("fieldId").asString(), common ? shared : f.path("label").asString(""));
         }
         return out;
     }
@@ -160,15 +160,16 @@ public class ThreadAnswerService {
         values.forEach((key, value) -> {
             String label = allowed.get(key);
             if (label == null || value == null) throw new ApiException(ErrorCode.INVALID_INPUT); // 서명, 주민등록번호 칸도 여기서 막힌다
-            check(label, value, MAX_LENGTH);
+            check("'" + label + "' 칸", value, MAX_LENGTH);
             to.put(key, value.strip()); // 지운 값도 빈 글자로 남겨, 프로필 값이 다시 채워지지 않게 한다
         });
     }
 
-    private static void check(String label, String value, int max) {
-        if (value.length() > max) throw new ApiException(ErrorCode.INVALID_INPUT, "한 칸에 " + max + "자까지 적을 수 있어요.");
+    /** where는 어디가 문제인지 알려 줄 말. 적은 값은 안내에 넣지 않는다 */
+    private static void check(String where, String value, int max) {
+        if (value.length() > max) throw new ApiException(ErrorCode.INVALID_INPUT, where + "에는 " + max + "자까지 적을 수 있어요.");
         // 법인등록번호는 주민등록번호와 모양이 같아서 그 칸은 넘어간다
-        if (!label.contains("법인") && RRN.matcher(value).find() || ACCOUNT.matcher(value).find())
-            throw new ApiException(ErrorCode.INVALID_INPUT, "주민등록번호와 계좌번호는 저장하지 않아요. 원본 양식에 직접 적어 주세요.");
+        if (!where.contains("법인") && RRN.matcher(value).find() || ACCOUNT.matcher(value).find())
+            throw new ApiException(ErrorCode.INVALID_INPUT, where + "에 주민등록번호나 계좌번호 같은 숫자가 있어요. 저장하지 않으니 지우고, 원본 양식에 직접 적어 주세요.");
     }
 }

@@ -33,6 +33,8 @@ body { margin: 0; background: #eef2fd; }
 #thread .steps button:hover { color: #395cca; }
 #thread .steps .done { border-color: #1fb36b; color: #12693f; }
 #thread .steps .done::before { content: '✓ '; }
+#thread .steps .left { border-color: #d9940f; color: #8a5200; }
+#thread .steps span { display: block; font-size: 11px; line-height: 1.3; }
 #thread .steps [aria-current] { border-color: #4066e1; color: #395cca; font-weight: 500; }
 
 /* 말풍선 */
@@ -89,6 +91,8 @@ body { margin: 0; background: #eef2fd; }
 #thread .value input, #thread .value textarea { display: block; box-sizing: border-box; width: 100%; margin-top: 4px; padding: 8px 10px; border: 1px solid #c3cce8; border-radius: 8px; background: #fff; color: inherit; font: inherit; font-size: 14px; }
 #thread .value textarea { field-sizing: content; min-height: 4em; resize: vertical; }
 #thread .value .example { display: block; }
+#thread .confirm { padding-top: 10px; border-top: 1px dashed #e6e9f2; }
+#thread .confirm .chips { margin-top: 6px; }
 #thread form.card input { display: block; width: 100%; margin: 10px 0; font: inherit; font-size: 13px; }
 #thread .user form.card { margin-top: 8px; }
 
@@ -108,6 +112,7 @@ body { margin: 0; background: #eef2fd; }
 #thread .copy button { flex: none; padding: 4px 12px; font-size: 13px; }
 
 #thread .notice { margin: 24px 0; text-align: center; font-size: 12px; }
-#thread .save { position: sticky; bottom: 0; display: flex; align-items: center; gap: 8px; margin: 0 -20px -20px; padding: 10px 20px; border-top: 1px solid #e6e9f2; background: #fff; }
+#thread .save { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 -20px -20px; padding: 10px 20px; border-top: 1px solid #e6e9f2; background: #fff; }
 #thread .save > .sub { flex: 1; font-size: 12px; }
+#thread .save > .error { flex: 0 0 100%; box-sizing: border-box; margin: 0; padding: 8px 12px; font-size: 13px; }
 @media (prefers-reduced-motion: reduce) { #thread .waiting::after { animation: none; } }
