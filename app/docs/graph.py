@@ -6,6 +6,7 @@
 """
 import json
 import sys
+from collections.abc import Generator
 
 from langgraph.graph import END, START, StateGraph
 
@@ -43,10 +44,19 @@ def assemble(checkpointer=None):
 graph = assemble()
 
 
-def find_docs(no: str) -> dict | None:
-    """정책 번호 → 인계 카드. 없는 번호면 None"""
-    return graph.invoke({"no": no}, {"recursion_limit": 50}).get("card")
+def find_docs(no: str) -> Generator[tuple[str, dict], None, dict | None]:
+    """찾는 동안 지금 하는 일을 하나씩 내보내고(nodes.tell), 다 찾으면 인계 카드를 돌려준다. 없는 번호면 None"""
+    found = None
+    for mode, data in graph.stream({"no": no}, {"recursion_limit": 50}, stream_mode=["custom", "updates"]):
+        if mode == "custom":
+            yield data
+        elif "card" in data:
+            found = data["card"]["card"]
+    return found
 
 
 if __name__ == "__main__":
-    print(json.dumps(find_docs(sys.argv[1]), ensure_ascii=False, indent=1))
+    def run():
+        print(json.dumps((yield from find_docs(sys.argv[1])), ensure_ascii=False, indent=1))
+    for name, data in run():
+        print(name, data)

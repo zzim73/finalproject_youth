@@ -19,7 +19,7 @@ HEADERS = {"User-Agent": "Mozilla/5.0"}
 MAX_BYTES = 30_000_000
 BLANK = 300          # 글이 이보다 짧으면 빈 화면으로 본다
 BUTTON = "#받기="     # 주소가 없고 눌러야 받는 파일: "페이지 주소#받기=파일 이름"
-FILE = re.compile(r"\.(hwpx?|pdf|docx?|zip)\b", re.I)
+FILE = re.compile(r"\.(hwpx?|hml|pdf|docx?|zip)\b", re.I)
 FORM = re.compile(r"(신청서|지원서|서식|양식|계획서).{0,12}(다운|받기|내려)")
 DOWN = re.compile(r"(파일)?\s*(다운로드|내려받기|다운|받기)")   # 파일 이름은 옆에 따로 적힌 단추
 VIEWER = re.compile(r"바로보기|미리보기")   # 파일이 아니라 보기 화면

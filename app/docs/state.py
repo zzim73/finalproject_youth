@@ -23,8 +23,9 @@ class DocState(TypedDict, total=False):
     searches: int
     tries: int      # 검사한 횟수 (몇 곳 안 보고 포기한 것은 빼고)
 
-    status: str     # 찾음 / 서류필요없음 / 신청하는정책아님 / 못찾음
+    status: str     # 찾음 / 서류필요없음 / 신청하는정책아님 / 못찾음 / 모집전
     docs: list
+    period: dict | None   # 공고에서 읽은 신청 기간 (Period). 못 찾았으면 None
     note: str
     problems: list  # 검사에서 나온 문제
     verdicts: dict  # (서류, 파일 주소) → 양식 검사 결과. 두 번 검사하지 않는다

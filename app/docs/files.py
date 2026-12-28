@@ -1,4 +1,4 @@
-"""양식 파일(hwp, hwpx, docx, zip)에서 글 꺼내기. 못 읽는 파일이면 빈 글"""
+"""양식 파일(hwp, hwpx, hml, pdf, docx, zip)에서 글 꺼내기. 못 읽는 파일이면 빈 글"""
 import io
 import re
 import struct
@@ -6,19 +6,31 @@ import zipfile
 import zlib
 from xml.etree import ElementTree
 
+from pypdf import PdfReader
+
 MAX = 50_000_000   # 압축을 풀었을 때 허용하는 크기 (압축 폭탄 막기)
+MAX_PAGES = 400
 
 
 def read_file(data: bytes) -> str:
-    # shortcut: pdf와 옛날 doc은 못 읽음, 필요하면 pdf 읽는 패키지를 추가
+    # shortcut: 옛날 doc과 종이를 찍은(스캔) pdf는 못 읽음, 많이 나오면 글자 인식(OCR)을 추가
     try:
-        if data[:4] == b"\xd0\xcf\x11\xe0":
-            return _hwp(data)
-        if data[:2] == b"PK":
-            return _zip(data)
+        return _zip(data) if data[:2] == b"PK" else _single(data)
     except Exception:   # 남이 만든 파일이라 어디서든 깨질 수 있음. 깨진 파일은 "못 읽음"으로 다룬다
-        pass
-    return ""
+        return ""
+
+
+def _single(data: bytes) -> str:
+    if data[:4] == b"\xd0\xcf\x11\xe0":
+        return _hwp(data)
+    if b"%PDF-" in data[:1024]:
+        return _pdf(data)
+    return _hml(data)
+
+
+def _pdf(data: bytes) -> str:
+    # shortcut: 400쪽까지만 읽음, 신청서가 그 뒤에 있는 지침이 나오면 늘리기
+    return "\n".join(p.extract_text() for p in PdfReader(io.BytesIO(data)).pages[:MAX_PAGES]).strip()
 
 
 def _zip(data: bytes, inner: bool = False) -> str:
@@ -47,7 +59,7 @@ def _zip(data: bytes, inner: bool = False) -> str:
                     pass
             body = z.read(i)
             try:
-                text = _hwp(body) if body[:4] == b"\xd0\xcf\x11\xe0" else _zip(body, True) if body[:2] == b"PK" else ""
+                text = _zip(body, True) if body[:2] == b"PK" else _single(body)
             except Exception:
                 text = ""
             out.append(f"[파일: {name}]\n{text}")
@@ -62,6 +74,14 @@ def _paragraphs(xml: bytes) -> str:
             out.append("".join("".join(t.itertext()) for r in p if r.tag.endswith(("}run", "}r"))
                                for t in r if t.tag.endswith("}t")))
     return "\n".join(out)
+
+
+def _hml(data: bytes) -> str:
+    """hml은 풀어 쓴 한글 파일: 문단(P) > 묶음(TEXT) > 글(CHAR)"""
+    if b"<HWPML" not in data[:500]:
+        return ""
+    return "\n".join("".join("".join(c.itertext()) for t in p.findall("TEXT") for c in t.findall("CHAR"))
+                     for p in ElementTree.fromstring(data).iter("P"))
 
 
 def _ole(b: bytes) -> dict[str, bytes]:

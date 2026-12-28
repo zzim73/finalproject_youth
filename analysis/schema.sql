@@ -455,6 +455,16 @@ COMMENT ON COLUMN chunk.field IS '어느 칸의 글인지';
 COMMENT ON COLUMN chunk.content IS '조각 글';
 COMMENT ON COLUMN chunk.embedding IS '글의 벡터 (pgvector)';
 
+CREATE TABLE item_doc (
+  item_id VARCHAR(80) PRIMARY KEY REFERENCES item(item_id),
+  card JSONB NOT NULL,
+  checked_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+COMMENT ON TABLE item_doc IS '비서가 찾아 둔 신청 서류 (정책 하나에 한 줄, 모든 사용자가 같이 씀)';
+COMMENT ON COLUMN item_doc.item_id IS '어느 정책의 서류';
+COMMENT ON COLUMN item_doc.card IS '찾은 결과: 서류 목록·양식 링크·신청 기간과 공고 문장 (app/docs의 인계 카드)';
+COMMENT ON COLUMN item_doc.checked_at IS '찾아본 시각. 7일(못 찾은 것은 하루)이 지나면 다시 찾는다';
+
 CREATE TABLE chat_session (
   session_id BIGSERIAL PRIMARY KEY,
   user_id BIGINT REFERENCES users(user_id),

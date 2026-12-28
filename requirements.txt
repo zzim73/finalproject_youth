@@ -10,3 +10,4 @@ psycopg[binary]
 playwright
 langgraph
 langchain-openai
+pypdf

@@ -1,5 +1,5 @@
 """data/prep2 → PostgreSQL. 표 구조는 schema.sql(ERD) 그대로.
-  - 처음 돌리면 schema.sql로 표 20개를 만든다 (item 표가 이미 있으면 건너뜀)
+  - 처음 돌리면 schema.sql로 표 21개를 만든다 (item 표가 이미 있으면 건너뜀)
   - 공고마다 item(공통 목록)에 한 줄, 출처별 상세 표에 한 줄. 둘은 item_id로 이어진다
   - 상세 표 칸 이름은 API 이름을 snake_case로 (plcyNm → plcy_nm)
   - 다시 돌리면 바뀐 행은 고치고, 이번 수집에 없는 공고는 지우지 않고 item.is_active = false
