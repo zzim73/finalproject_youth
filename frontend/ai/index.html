@@ -13,7 +13,7 @@
 <body>
 <div class="im-wrap">
   <!-- 왼쪽: 원본 사이드바 그대로, 내용만 대화 기록으로 -->
-  <div class="im-lnb-wrap">
+  <div class="im-lnb-wrap" id="side" popover>
     <h1 class="title-h1 align-center">
       <a href="index.html"><img src="assets/main-title.png" alt="청년몽땅 AI"></a>
     </h1>
@@ -33,6 +33,11 @@
 
   <!-- 오른쪽: 채팅 -->
   <div class="im-contents chat-contents">
+    <!-- 좁은 화면에서만 보임. 버튼을 누르면 왼쪽 메뉴(side)가 열림 -->
+    <div class="chat-top">
+      <button type="button" popovertarget="side" aria-label="메뉴 열기"><i class="bi bi-list"></i></button>
+      <a href="index.html"><img src="assets/main-title.png" alt="청년몽땅 AI"></a>
+    </div>
     <div class="chat-box">
       <div class="chat-log" id="log" aria-live="polite">
         <div class="chat-empty" id="empty">

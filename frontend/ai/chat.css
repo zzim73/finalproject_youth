@@ -104,3 +104,32 @@ html, body { min-width: 0; font-family: 'Noto Sans KR', sans-serif; }
 }
 .chat-input button:disabled { background: #b1bdf0; cursor: default; }
 .chat-notice { font-size: 12px; color: #999; text-align: center; padding: 10px 0 14px; }
+
+/* 왼쪽 메뉴는 popover: 넓은 화면에서는 늘 보이게 하고 브라우저 기본 모양을 지운다 */
+.im-lnb-wrap { display: block; inset: auto; margin: 0; border: 0; padding: 0; overflow: visible; }
+.chat-top { display: none; }
+
+/* 좁은 화면: 메뉴는 숨겼다가 버튼을 누르면 왼쪽에서 나오고, 채팅이 화면을 다 쓴다 */
+@media (max-width: 900px) {
+  .im-lnb-wrap { display: none; position: fixed; inset: 0 auto 0 0; max-width: 88vw; height: 100dvh; }
+  .im-lnb-wrap:popover-open { display: block; box-shadow: 0 0 40px rgba(20,30,80,.35); animation: slide .2s ease-out; }
+  .im-lnb-wrap::backdrop { background: rgba(20,30,80,.4); }
+  @keyframes slide { from { transform: translateX(-100%); } }
+
+  .im-contents.chat-contents { left: 0; width: 100%; height: 100dvh; padding-bottom: 0; }
+  .chat-top { display: flex; flex: none; align-items: center; gap: 8px; height: 56px; padding: 0 8px; background: #4066e1; }
+  .chat-top button { width: 44px; height: 44px; border: 0; border-radius: 10px; background: none; color: #fff; font-size: 24px; cursor: pointer; }
+  .chat-top button:hover { background: #5376e4; }
+  .chat-top img { display: block; height: 30px; }
+
+  .chat-log { padding: 24px 16px 16px; }
+  .msg { gap: 10px; margin-bottom: 16px; }
+  .msg.user { padding-left: 40px; }
+  .msg .avatar { width: 36px; height: 36px; }
+  .chat-empty .im-ai-saytext { font-size: 20px; line-height: 1.5; word-break: keep-all; }
+  .chat-input { margin: 0 16px; padding: 6px 6px 6px 14px; }
+  .chat-input textarea { min-width: 0; }
+  .chat-input textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chat-notice { padding: 8px 16px 12px; word-break: keep-all; }
+}
+@media (prefers-reduced-motion: reduce) { .im-lnb-wrap:popover-open { animation: none; } }

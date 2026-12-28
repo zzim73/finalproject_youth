@@ -93,6 +93,7 @@ function addMsg(role, text, cls = '') {
   return b;
 }
 function openChat(id) {
+  $('side').hidePopover();   // 좁은 화면에서 열어 둔 메뉴 닫기
   current = id;
   const c = chats.find((x) => x.id === id);
   $('log').querySelectorAll('.msg').forEach((m) => m.remove());
