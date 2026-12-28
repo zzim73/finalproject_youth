@@ -1,7 +1,7 @@
 package com.youth.backend.assistant;
 
-import com.youth.backend.assistant.AssistantDtos.AssistantReply;
 import com.youth.backend.assistant.AssistantDtos.MessageRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -18,7 +18,7 @@ public class AssistantController {
     }
 
     @PostMapping("/api/assistant/messages")
-    AssistantReply talk(@AuthenticationPrincipal Long userId, @Valid @RequestBody MessageRequest request) {
-        return assistant.talk(userId, request.message());
+    void talk(@AuthenticationPrincipal Long userId, @Valid @RequestBody MessageRequest request, HttpServletResponse screen) {
+        assistant.talk(userId, request, screen);
     }
 }

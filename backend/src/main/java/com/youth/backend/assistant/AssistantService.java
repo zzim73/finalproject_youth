@@ -1,11 +1,12 @@
 package com.youth.backend.assistant;
 
 import com.youth.backend.assistant.AssistantDtos.AiRequest;
-import com.youth.backend.assistant.AssistantDtos.AssistantReply;
+import com.youth.backend.assistant.AssistantDtos.MessageRequest;
 import com.youth.backend.profile.ProfileService;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.stereotype.Service;
 
-/** 실무자: 내 프로필을 꺼내 말과 함께 Python에 넘기고 답을 받아 온다 */
+/** 실무자: 내 프로필을 꺼내 말과 함께 Python에 넘긴다. 답은 AiClient가 오는 대로 화면에 보낸다 */
 @Service
 public class AssistantService {
     private final ProfileService profiles;
@@ -16,7 +17,7 @@ public class AssistantService {
         this.ai = ai;
     }
 
-    AssistantReply talk(Long userId, String message) {
-        return ai.assistant(new AiRequest(message, profiles.get(userId)));
+    void talk(Long userId, MessageRequest request, HttpServletResponse screen) {
+        ai.assistant(new AiRequest(request.message(), profiles.get(userId), request.policyNo(), request.want()), screen);
     }
 }

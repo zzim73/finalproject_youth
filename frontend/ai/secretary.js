@@ -39,6 +39,24 @@ root.innerHTML = `
   .msg.me { margin-left: auto; border-color: #4a63d9; border-radius: 16px 4px 16px 16px; background: #4a63d9; color: #fff; }
   .msg a { display: block; margin-top: 8px; color: #4a63d9; font-weight: 600; }
 
+  .dots { white-space: nowrap; }
+  .dots i { display: inline-block; width: 7px; height: 7px; margin: 0 2px; border-radius: 50%; background: #4a63d9; animation: dot 1.2s infinite; }
+  .dots i:nth-child(2) { animation-delay: .2s; } .dots i:nth-child(3) { animation-delay: .4s; }
+  @keyframes dot { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+
+  .trail { margin: 0 0 12px; border: 1px solid #e0e5f5; border-radius: 12px; background: #fff; color: #555; font-size: 13px; line-height: 20px; }
+  .trail summary { padding: 9px 14px; border-radius: 12px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .trail summary:hover { background: #eef1fc; }
+  .trail.busy summary { color: #4a63d9; animation: glow 1.6s infinite; }
+  @keyframes glow { 50% { opacity: .55; } }
+  .trail ol { max-height: 240px; overflow-y: auto; padding: 2px 14px 10px; list-style: none; }
+  .trail li { padding: 7px 0; border-top: 1px solid #eef1fa; overflow-wrap: anywhere; }
+  .trail b { margin-right: 6px; color: #3d54c4; }
+  .trail small { margin-left: 6px; color: #666; font-size: 12px; }
+  .trail a { color: #3d54c4; }
+  .trail li > a.hit { display: block; overflow: hidden; padding-left: 12px; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+  @media (prefers-reduced-motion: reduce) { .dots i, .trail.busy summary { animation: none; } }
+
   .note { margin: 0 0 14px; color: #4a63d9; font-size: 13px; text-align: center; }
 
   #steps { padding: 0 14px; background: linear-gradient(#4a63d9 26px, transparent 26px); }
@@ -94,14 +112,40 @@ const $ = (id) => root.getElementById(id);
 const form = root.querySelector('form');
 
 // Spring에 부탁하기. 쿠키(손목밴드)를 같이 보내고, GET이 아니면 암호 쪽지(CSRF)도 붙인다
-async function api(method, path, body) {
+async function request(method, path, body) {
   const headers = {};
   if (body) headers['Content-Type'] = 'application/json';
   if (method !== 'GET') headers['X-XSRF-TOKEN'] = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/)?.[1] ?? '';
   const res = await fetch(SPRING + path, { method, headers, credentials: 'include', body: body && JSON.stringify(body) });
-  const data = await res.json();
-  if (!res.ok) throw data;
-  return data;
+  if (!res.ok) throw await res.json();
+  return res;
+}
+const api = async (...args) => (await request(...args)).json();
+
+// 답을 조각조각 받는다. 소식(step·found·token)이 올 때마다 on의 같은 이름 함수를 부르고, 끝(done)에 온 답 전체를 돌려준다
+async function stream(path, body, on) {
+  const reader = (await request('POST', path, body)).body.pipeThrough(new TextDecoderStream()).getReader();
+  for (let rest = ''; ;) {
+    const { done, value } = await reader.read();
+    if (done) throw {}; // 답이 다 오기 전에 끊김
+    const news = (rest + value).split('\n\n');
+    rest = news.pop(); // 아직 덜 온 소식
+    for (const n of news) {
+      const [, name, text] = n.match(/^event: (\w+)\ndata: (.*)$/) ?? [];
+      if (!name) continue;
+      const data = JSON.parse(text);
+      if (name === 'done') return data;
+      if (name === 'error') throw data;
+      on[name]?.(data);
+    }
+  }
+}
+
+// 맨 아래를 보고 있을 때만 따라 내려간다. 위를 읽는 중이면 그대로 둔다
+function follow(box, change) {
+  const bottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  change();
+  if (bottom) box.scrollTop = box.scrollHeight;
 }
 
 function say(text, cls = '') {
@@ -130,23 +174,135 @@ $('open').addEventListener('click', () => toggle(true));
 $('close').addEventListener('click', () => toggle(false));
 $('panel').addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.isComposing) toggle(false); });
 
-form.addEventListener('submit', async (e) => {
+form.addEventListener('submit', (e) => {
   e.preventDefault();
-  const send = form.querySelector('button');
   const message = form.message.value.trim();
-  if (!message || send.disabled) return;
+  if (!message || form.querySelector('button').disabled) return;
   form.reset();
-  send.disabled = true;
   say(message, 'me');
-  const answer = say('…');
+  send({ message });
+});
+
+// 말풍선에 글을 타자 치듯 적는다. add는 이어 적기, end는 다 온 글로 맞추고 끝까지 적힐 때까지 기다리기
+function typing(p) {
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let all = [], shown = 0, finish;
+  const timer = setInterval(() => {
+    if (shown < all.length) {
+      shown = still || document.hidden ? all.length : shown + Math.ceil((all.length - shown) / 12); // 많이 밀렸으면 빨리
+      follow($('log'), () => { p.textContent = all.slice(0, shown).join(''); });
+    } else if (finish) { stop(); finish(); }
+  }, 30);
+  const stop = () => { clearInterval(timer); p.ariaBusy = 'false'; };
+  p.ariaBusy = 'true'; // 화면 읽어 주는 기능이 한 글자씩 읽지 않게
+  return {
+    stop,
+    add(text) { all.push(...text); },
+    end(text) {
+      const last = [...text], differ = last.findIndex((c, i) => c !== all[i]);
+      if (differ >= 0) shown = Math.min(shown, differ); // 달라진 곳부터 다시 적는다
+      all = last;
+      return new Promise((resolve) => { finish = resolve; });
+    },
+  };
+}
+
+// 답 위에 "지금 무엇을 찾는 중"을 보여 준다. 누르면 검색한 말과 열어 본 곳이 펼쳐진다. 찾는 일이 없으면 안 생긴다
+function trail(answer) {
+  const box = document.createElement('details'), now = document.createElement('summary'), list = document.createElement('ol');
+  const count = {};
+  box.className = 'trail busy';
+  box.ariaLive = 'off';
+  box.append(now, list);
+  box.addEventListener('toggle', () => box.scrollIntoView({ block: 'nearest' })); // 펼친 아래쪽이 가려지지 않게
+  return {
+    step({ kind, text, url }) {
+      count[kind] = (count[kind] ?? 0) + 1;
+      follow($('log'), () => {
+        if (!box.isConnected) answer.before(box);
+        now.textContent = `${kind} 중: ${text}`;
+        const li = document.createElement('li'), b = document.createElement('b');
+        b.textContent = kind;
+        li.append(b, (url && link(text, url)) || text);
+        follow(list, () => list.append(li));
+      });
+    },
+    found({ text, links = [] }) {
+      now.textContent = '찾은 내용을 읽는 중';
+      const small = document.createElement('small');
+      small.textContent = text;
+      follow(list, () => list.lastElementChild.append(small, ...links.map((l) => link(l.title, l.url)).filter(Boolean).map((a) => Object.assign(a, { className: 'hit' }))));
+    },
+    end() {
+      box.classList.remove('busy');
+      now.textContent = `찾은 과정 보기 (검색 ${count['검색'] ?? 0}번, 열어 본 곳 ${count['열기'] ?? 0}곳)`;
+    },
+  };
+}
+
+// 비서에게 보내고 답을 보여 준다. wait는 답이 올 때까지 점과 함께 보여 줄 말
+async function send(body, wait = '') {
+  const button = form.querySelector('button');
+  button.disabled = true;
+  const answer = say(wait);
+  const dots = Object.assign(document.createElement('span'), { className: 'dots', role: 'img', ariaLabel: '답을 준비하는 중' });
+  dots.append(...[1, 2, 3].map(() => document.createElement('i')));
+  answer.append(dots);
+  const text = typing(answer), work = trail(answer);
+  let data;
   try {
-    answer.textContent = (await api('POST', '/api/assistant/messages', { message })).reply;
+    data = await stream('/api/assistant/messages', body, { step: work.step, found: work.found, token: (t) => text.add(t.text) });
+    work.end();
+    await text.end(data.reply);
+    if (data.result) showDocs(data.result);
   } catch (err) {
+    text.stop();
+    work.end();
     explain(answer, err);
   }
-  send.disabled = false;
+  button.disabled = false;
+  answer.scrollIntoView({ block: 'nearest' });
+  if (data?.choices?.length) choose(data.choices);
+}
+
+// 비서가 준 버튼들. 누르면 그 정책 번호와 할 일(서류 찾기·소개)을 보낸다
+function choose(choices) {
+  const box = document.createElement('div');
+  box.className = 'opts';
+  box.setAttribute('role', 'group');
+  box.setAttribute('aria-label', '정책 고르기');
+  const pick = (text) => { box.remove(); say(text, 'me'); };
+  for (const c of choices) {
+    box.append(button(c.label, () => {
+      if (form.querySelector('button').disabled) return; // 앞의 답을 기다리는 중
+      pick(c.label);
+      send({ message: c.label, policyNo: c.no, want: c.want }, c.want === '서류' ? '서류를 찾는 중이에요. 1분 넘게 걸릴 수도 있어요. ' : '');
+    }));
+  }
+  const no = choices.length > 1 ? '이 중에 없어요' : '다른 정책이에요';
+  box.append(button(no, () => { pick(no); say('정책 이름을 조금 더 자세히 알려 주세요.'); }, 'skip'));
+  $('log').append(box);
   $('log').scrollTop = $('log').scrollHeight;
-});
+}
+
+// 밖에서 찾아온 글과 주소라서 글자로만 넣고, 주소는 http만 링크로 만든다
+function link(text, url) {
+  if (!/^https?:\/\//i.test(url)) return '';
+  return Object.assign(document.createElement('a'), { href: url, target: '_blank', rel: 'noopener noreferrer', textContent: text });
+}
+
+function showDocs({ docs, note, urls }) {
+  for (const d of docs) {
+    const p = say(d.name + (d.who ? ` (${d.who})` : ''));
+    const f = d.form;
+    if (f) {
+      p.append(link(f.direct ? `양식 받기: ${f.name}` : `받는 페이지 열기: ${f.name}`, f.url));
+      if (!f.checked) p.append('맞는 양식인지 확인이 필요해요. ' + f.reason);
+    } else p.append(d.kind === '떼 오는 서류' ? '\n직접 준비하거나 떼 와야 하는 서류예요.' : '\n양식 파일은 못 찾았어요. 공고에서 확인해 주세요.');
+  }
+  const last = say(note ? '참고: ' + note : '공고에서 더 볼 수 있어요.');
+  urls.forEach((u, i) => last.append(link(urls.length > 1 ? `공고 보기 ${i + 1}` : '공고 보기', u)));
+}
 
 // ---------- 버튼으로 답 받기 ----------
 // 묻고 나서 답을 누를 때까지 기다린다. fill이 버튼을 채우고, done(보여 줄 말, 값)을 부르면 끝. 건너뛰면 null

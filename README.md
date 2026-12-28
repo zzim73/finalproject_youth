@@ -44,7 +44,7 @@ cd backend && ./gradlew bootRun                         # http://localhost:8080 
 - 예전에 만든 `site/`가 있으면 `build_site.py`를 다시 돌려야 홈에 비서와 새 로그인 연결이 나온다.
 - 시험: `cd backend && ./gradlew test` (공용 DB에 연결하고, 시험이 끝나면 되돌린다)
 
-서류 찾기는 아직 화면에 연결하지 않았고, 정책 번호로 따로 돌려 본다 (`.env`에 `OPENAI_API_KEY`, `OPENAI_MODEL`, `TAVILY_API_KEY`, `DATABASE_URL` 필요).
+서류 찾기는 홈의 비서 채팅창에서 “청년 월세 지원 신청서 찾아줘”처럼 말하면 된다. 정책 번호로 따로 돌려 볼 수도 있다 (`.env`에 `OPENAI_API_KEY`, `OPENAI_MODEL`, `TAVILY_API_KEY`, `DATABASE_URL` 필요).
 
 ```bash
 .venv/bin/python -m app.docs.graph 20260929005400113652   # 필요한 서류와 양식이 나온다
