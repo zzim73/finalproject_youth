@@ -123,7 +123,7 @@ READERS = {"hwp": _hwp, "hwpx": _hwpx, "pdf": _pdf}
 
 def read(name: str, data: bytes) -> str:
     """파일 하나 → 글자. 못 읽으면 FormError"""
-    kind = name.rsplit(".", 1)[-1].lower()
+    kind = name.rsplit(".", 1)[1].lower() if "." in name else ""
     if kind not in READERS:
         raise _unreadable("HWP, HWPX, PDF 파일만 읽을 수 있어요.")
     if kind == "hwp" and data[:2] == b"PK":  # 확장자만 hwp인 hwpx

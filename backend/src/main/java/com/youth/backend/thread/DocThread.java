@@ -24,7 +24,7 @@ public class DocThread {
     private String threadType; // HOUSING
     private String title;
     private String status = "OPEN"; // OPEN 작성 중 / DONE 저장 완료
-    private OffsetDateTime createdAt = OffsetDateTime.now();
+    private OffsetDateTime createdAt = OffsetDateTime.now().truncatedTo(ChronoUnit.MICROS);
     private OffsetDateTime updatedAt = createdAt;
 
     protected DocThread() { // JPA가 DB에서 읽어 올 때 쓰는 빈 생성자

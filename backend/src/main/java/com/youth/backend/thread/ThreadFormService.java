@@ -98,7 +98,8 @@ public class ThreadFormService {
     }
 
     private static String kind(String name) {
-        return name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+        int dot = name.lastIndexOf('.');
+        return dot < 0 ? "" : name.substring(dot + 1).toLowerCase(Locale.ROOT);
     }
 
     /** 원본을 git에서 제외된 폴더에 둔다. 올린 이름을 경로로 쓰면 다른 폴더에 저장될 수 있어 1.hwp처럼 새로 짓는다 */

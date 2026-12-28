@@ -208,6 +208,7 @@ class ThreadDraftTest {
         send("/drafts").andExpect(jsonPath("$.draft.version").value(1));
         assertThat((Boolean) JsonPath.read(gotBody, "$.asked")).isTrue();
         assertThat((List<?>) JsonPath.read(gotBody, "$.answers")).hasSize(2);
+        assertThat((List<Boolean>) JsonPath.read(gotBody, "$.answers[*].more")).containsExactly(false, true);
     }
 
     @Test

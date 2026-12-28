@@ -12,7 +12,10 @@ from .. import config
 log = logging.getLogger(__name__)
 
 RRN = re.compile(r"(?<!\d)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\s*[-–]?\s*[1-8]\d{6}(?!\d)")
-ACCOUNT = re.compile(r"((?:계좌|통장)\s*(?:번호)?\s*[:：]?\s*(?:[가-힣]{2,6}(?:은행|뱅크)?\s*)?)\d[\d-]{8,18}\d")
+ACCOUNT = re.compile(
+    r"((?:(?:계좌|통장)\s*(?:번호)?\s*[:：]?\s*)?(?:[가-힣]{1,6}(?:은행|뱅크))|(?:계좌|통장)\s*(?:번호)?\s*[:：]?)"
+    r"([^\d\n]{0,10})(?!\d{4}-\d{2}-\d{2}(?!\d))\d[\d-]{8,18}\d"
+)
 PHONE = re.compile(r"(?<!\d)01[016789][-.\s)]?\d{3,4}[-.\s]?\d{4}(?!\d)")
 LANDLINE = re.compile(r"(?<!\d)0(?:2|[3-6]\d|70)[-.\s)]\s?\d{3,4}[-.\s]\d{4}(?!\d)")
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
@@ -31,7 +34,7 @@ class Usage(BaseModel):
 
 def mask(text: str) -> str:
     text = RRN.sub("[주민등록번호 가림]", text)
-    text = ACCOUNT.sub(r"\1[계좌번호 가림]", text)
+    text = ACCOUNT.sub(r"\1\2[계좌번호 가림]", text)
     text = PHONE.sub("[연락처 가림]", text)
     return EMAIL.sub("[이메일 가림]", text)
 
@@ -42,8 +45,8 @@ def mask_landline(text: str) -> str:
 
 
 @cache
-def _client(timeout: float) -> openai.OpenAI:
-    return openai.OpenAI(api_key=config.OPENAI_API_KEY, timeout=timeout, max_retries=0)
+def _client() -> openai.OpenAI:
+    return openai.OpenAI(api_key=config.OPENAI_API_KEY, max_retries=0)
 
 
 def ask[T: BaseModel](system: str, user: str, shape: type[T], effort: str, timeout: float) -> tuple[T, Usage]:
@@ -54,7 +57,7 @@ def ask[T: BaseModel](system: str, user: str, shape: type[T], effort: str, timeo
     for last in (False, True):
         left = timeout - (time.monotonic() - start)
         try:
-            r = _client(timeout).with_options(timeout=max(left, 1)).responses.parse(
+            r = _client().with_options(timeout=max(left, 1)).responses.parse(
                 model=config.OPENAI_MODEL,
                 input=[{"role": "system", "content": system}, {"role": "user", "content": mask(user)}],
                 text_format=shape,

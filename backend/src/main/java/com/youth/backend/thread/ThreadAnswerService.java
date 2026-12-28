@@ -169,7 +169,7 @@ public class ThreadAnswerService {
     private static void check(String where, String value, int max) {
         if (value.length() > max) throw new ApiException(ErrorCode.INVALID_INPUT, where + "에는 " + max + "자까지 적을 수 있어요.");
         // 법인등록번호는 주민등록번호와 모양이 같아서 그 칸은 넘어간다
-        if (!where.contains("법인") && RRN.matcher(value).find() || ACCOUNT.matcher(value).find())
+        if (!where.contains("법인등록번호") && RRN.matcher(value).find() || ACCOUNT.matcher(value).find())
             throw new ApiException(ErrorCode.INVALID_INPUT, where + "에 주민등록번호나 계좌번호 같은 숫자가 있어요. 저장하지 않으니 지우고, 원본 양식에 직접 적어 주세요.");
     }
 }

@@ -173,6 +173,7 @@ class ThreadFormTest {
         upload(other, file("a.hwp")).andExpect(status().isNotFound());
         upload(me).andExpect(status().isBadRequest());
         upload(me, file("a.docx")).andExpect(status().isUnsupportedMediaType()).andExpect(jsonPath("$.code").value("UNSUPPORTED_FILE"));
+        upload(me, file("pdf")).andExpect(status().isUnsupportedMediaType()).andExpect(jsonPath("$.code").value("UNSUPPORTED_FILE"));
         upload(me, new MockMultipartFile("files", "a.hwp", null, new byte[0])).andExpect(status().isBadRequest());
         var many = new MockMultipartFile[11];
         Arrays.setAll(many, i -> file(i + ".hwp"));

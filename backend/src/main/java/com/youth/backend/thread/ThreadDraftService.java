@@ -80,7 +80,7 @@ public class ThreadDraftService {
                 String text = q.path("answer").asString("");
                 any |= !text.isBlank();
                 body.withArray("answers").addObject().put("fieldId", id(q)).put("question", q.path("question").asString(""))
-                        .put("answer", hide(text, in.answers.path("common")));
+                        .put("answer", hide(text, in.answers.path("common"))).put("more", q.path("more").asBoolean(false));
             }
             if (!any) throw new ApiException(ErrorCode.INVALID_INPUT, "질문에 하나 이상 답해 주세요.");
             body.put("asked", in.answers.path("asked").asBoolean(false));

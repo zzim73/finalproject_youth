@@ -38,6 +38,7 @@ class ThreadAnswerTest {
               {"fieldId":"f2","label":"확약자 성명","fillBy":"USER","common":"성명"},
               {"fieldId":"f3","label":"기업명","fillBy":"USER","common":null},
               {"fieldId":"f4","label":"법인등록번호","fillBy":"USER","common":null},
+              {"fieldId":"f6","label":"법인명","fillBy":"USER","common":null},
               {"fieldId":"f5","label":"주민등록번호","fillBy":"SELF","common":null}]}""";
 
     @Autowired MockMvc mvc;
@@ -124,6 +125,7 @@ class ThreadAnswerTest {
         save(me, at, "\"없는 유형\"", "{}", "{}").andExpect(status().isBadRequest());
         assertThat((Object) JsonPath.read(detail(), "$.answers")).isNull();
 
+        save(me, at, "null", "{}", "{\"f6\":\"110111-1234567\"}").andExpect(status().isBadRequest()); // 법인명 등 다른 칸은 막는다
         save(me, at, "null", "{}", "{\"f4\":\"110111-1234567\"}").andExpect(status().isOk()); // 법인등록번호는 받는다
     }
 

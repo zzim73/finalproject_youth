@@ -103,7 +103,7 @@ class FormsTest(unittest.TestCase):
         self.assertEqual([s["file"] for s in r.json()["skipped"]], ["깨짐.hwp", "사진.png"])
 
     def test_모두_못_읽으면_안내한다(self):
-        for name, data in (("깨짐.hwp", b"xx"), ("깨짐.pdf", b"xx"), ("a.docx", b"PK"), ("빈.hwpx", hwpx("짧음"))):
+        for name, data in (("깨짐.hwp", b"xx"), ("깨짐.pdf", b"xx"), ("pdf", b"xx"), ("a.docx", b"PK"), ("빈.hwpx", hwpx("짧음"))):
             with self.subTest(name):
                 r = self.send((name, data))
                 self.assertEqual((r.status_code, r.json()["detail"]["code"]), (415, "UNSUPPORTED_FILE"))
@@ -126,10 +126,17 @@ class LlmTest(unittest.TestCase):
         self.assertRegex(forms.Extraction.__name__, r"^[a-zA-Z0-9_-]+$")
 
     def test_민감한_번호를_가린다(self):
-        out = llm.mask("900101-1234567 / 계좌번호: 국민은행 123456-78-901234 / 010-1234-5678 / a@example.com / 2026-12-26")
-        for secret in ("1234567", "901234", "5678", "a@example.com"):
+        out = llm.mask("900101-1234567 / 계좌번호: 국민은행 123456-78-901234 / 신한은행 110-123-456789 / 카카오뱅크 2026-12-26 / 010-1234-5678 / a@example.com")
+        for secret in ("1234567", "901234", "456789", "5678", "a@example.com"):
             self.assertNotIn(secret, out)
         self.assertIn("2026-12-26", out)
+
+    def test_클라이언트는_시간이_달라도_하나만_만든다(self):
+        llm._client.cache_clear()
+        with patch.object(config, "OPENAI_API_KEY", "k"), patch("openai.OpenAI") as make:
+            self.assertIs(llm._client(), llm._client())
+            self.assertEqual(make.call_count, 1)
+        llm._client.cache_clear()
 
     def test_실패는_한_번만_다시_하고_내용은_안_남긴다(self):
         with patch.object(config, "OPENAI_API_KEY", "k"), patch.object(config, "OPENAI_MODEL", "m"), \

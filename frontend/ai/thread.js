@@ -236,6 +236,9 @@ function mustFill(form) {
 // 다 쓴 서술 칸. 안 써도 되는 칸을 건너뛴 것도 다 쓴 것으로 본다
 const isWritten = (f) => (valueOf(f) && !gaps(valueOf(f)).length) || !!work.drafts[0]?.skippedFields.includes(f.fieldId);
 
+// 아직 저장한 적 없는 스레드에 프로필 값이 미리 채워져 있으면 다음·질문·승인 전에 함께 저장한다
+const needsSave = (mine) => mine.dirty || (!mine.saved && Object.values(mine.common).some(Boolean));
+
 // 화면 아래에 붙어 있는 줄: 저장 상태, 임시저장, 다음. 저장하지 못한 까닭도 적던 자리에서 보이게 여기에 둔다
 const saveBar = (() => {
   const button = el('button', { type: 'button', className: 'ghost' }, '임시저장'), note = el('span', { className: 'sub' }), next = el('span'), fault = el('p', { className: 'error' });
@@ -260,6 +263,7 @@ const saveBar = (() => {
       const saved = await api('PUT', `/api/threads/${encodeURIComponent(mine.id)}/answers`,
         { updatedAt: mine.updatedAt, applicantType: mine.type || null, common: mine.common, values: mine.values, replies: mine.replies, sections: mine.drafts.length ? texts : null });
       mine.updatedAt = saved.updatedAt;
+      mine.saved = true;
       mine.status = 'OPEN'; // 저장 완료였어도 고치면 작성 중
       for (const s of mine.drafts[0]?.sections ?? []) if (texts[s.fieldId] !== s.text) Object.assign(s, { text: texts[s.fieldId], edited: true });
       mine.dirty = sent !== now(); // 저장하는 동안 더 적었으면 다시 저장할 것이 있다
@@ -432,13 +436,15 @@ function writeStep(form) {
     draw();
     saveBar.refresh();
     try {
-      if (mine.dirty && !(await saveBar.save())) return;
+      if (needsSave(mine) && !(await saveBar.save())) return;
       saveBar.refresh();
       error.textContent = '';
       const got = await api('POST', `/api/threads/${encodeURIComponent(mine.id)}/${path}`, { updatedAt: mine.updatedAt, ...more });
       mine.updatedAt = got.updatedAt;
+      mine.saved = true;
       mine.status = 'OPEN';
       mine.questions = got.answers.questions; // 새 질문은 뒤에 붙으므로 적던 답의 순서는 그대로다
+      mine.asked = !!got.answers.asked;
       mine.questions.forEach((q, i) => { mine.replies[i] ??= q.answer; });
       if (got.draft) {
         mine.drafts.unshift(got.draft);
@@ -491,11 +497,12 @@ function writeStep(form) {
         el('div', { className: 'card' }, el('ul', {}, ...fields.map((f) => el('li', {}, f.label))),
           go('질문 만들기', 'questions', '질문을 만들고 있어요. 10초쯤 걸려요')), status));
     } else {
-      shown = work.questions.flatMap((q, i) => (!!q.more === !!extra.length && fields.some((f) => f.fieldId === q.fieldId) ? [i] : []));
-      area.replaceChildren(say(extra.length ? '적어 주신 것을 보고 짐작해 봤어요. 맞는 것만 눌러 주세요. 많이 확인해 줄수록 글이 자세해지고, "맞아요"를 누르지 않은 것은 쓰지 않아요.'
+      const confirming = work.asked && extra.length > 0;
+      shown = work.questions.flatMap((q, i) => (!!q.more === confirming && fields.some((f) => f.fieldId === q.fieldId) ? [i] : []));
+      area.replaceChildren(say(confirming ? '적어 주신 것을 보고 짐작해 봤어요. 맞는 것만 눌러 주세요. 많이 확인해 줄수록 글이 자세해지고, "맞아요"를 누르지 않은 것은 쓰지 않아요.'
         : '편하게 답해 주세요. 짧아도 괜찮아요. 모자란 것은 제가 짐작해서 다시 여쭤볼게요.',
-        warn, ...extra, ...(extra.length ? [remember(fold('앞에서 쓴 답', '', false, ...cards(false)), opened, 'before')] : cards(false, true)),
-        count, extra.length ? go('초안 만들기', 'drafts', '초안을 쓰고 검토하고 있어요. 길면 1분쯤 걸려요') : go('답 다 적었어요', 'drafts', '답을 읽고 있어요. 길면 1분쯤 걸려요'), status));
+        warn, ...(confirming ? [...extra, remember(fold('앞에서 쓴 답', '', false, ...cards(false)), opened, 'before')] : cards(false, true)),
+        count, confirming ? go('초안 만들기', 'drafts', '초안을 쓰고 검토하고 있어요. 길면 1분쯤 걸려요') : go('답 다 적었어요', 'drafts', '답을 읽고 있어요. 길면 1분쯤 걸려요'), status));
       refresh();
     }
   }
@@ -577,15 +584,16 @@ function finishArea(form) {
   button.addEventListener('click', async () => {
     const mine = work;
     const need = writingFields(form);
+    const skipped = new Set(mine.drafts[0]?.skippedFields ?? []);
     const left = need.filter((f) => gaps(mine.texts[f.fieldId] ?? '').length).length;
-    const empty = need.filter((f) => !mine.texts[f.fieldId]?.trim()).length;
+    const empty = need.filter((f) => !skipped.has(f.fieldId) && !mine.texts[f.fieldId]?.trim()).length;
     const over = need.filter((f) => f.maxLength && [...(mine.texts[f.fieldId] ?? '')].length > f.maxLength).length;
     const blank = mustFill(form).filter((f) => !valueOf(f)).length;
     const problems = [blank && `내 정보의 빈칸 ${blank}개`, empty && `글이 비어 있는 칸 ${empty}개`, left && `[확인 필요]가 남은 칸 ${left}개`, over && `글자 수를 넘은 칸 ${over}개`].filter(Boolean);
     if (problems.length && !confirm(`아직 남은 것이 있어요.\n${problems.join('\n')}\n그래도 저장 완료로 바꿀까요?`)) return;
     button.disabled = true;
     try {
-      if (mine.dirty && !(await saveBar.save())) return;
+      if (needsSave(mine) && !(await saveBar.save())) return;
       if (work !== mine || mine.dirty) return; // 저장하는 동안 더 고쳤으면 다시 누르게 한다
       error.textContent = saveBar.fault.textContent = '';
       const done = await api('POST', `/api/threads/${encodeURIComponent(mine.id)}/confirm`, { updatedAt: mine.updatedAt });
@@ -678,7 +686,7 @@ function conversation(form, profile) {
     const mine = work, to = after();
     if (!mine.picked) return go(to);
     next.disabled = true;
-    if (mine.dirty && !(await saveBar.save())) return;
+    if (needsSave(mine) && !(await saveBar.save())) return;
     if (work === mine) go(to);
   });
   // 저장된 곳까지 왔던 단계에서 이어 쓴다
@@ -698,7 +706,7 @@ async function showDetail(id) {
     if (location.hash !== '#' + id) return; // 기다리는 동안 다른 화면으로 넘어감
     // 저장한 적이 있으면 유형을 고르고 넘어간 것이다
     work = { id, updatedAt: t.updatedAt, type: t.answers?.applicantType ?? '', picked: !!t.answers || !t.form?.applicantTypes?.length, common: { ...t.profile, ...t.answers?.common }, values: { ...t.answers?.values }, saved: !!t.answers,
-      questions: t.answers?.questions ?? [], replies: (t.answers?.questions ?? []).map((q) => q.answer), drafts: t.drafts ?? [], texts: textsOf(t.drafts?.[0]), status: t.status, busy: '', dirty: false };
+      questions: t.answers?.questions ?? [], replies: (t.answers?.questions ?? []).map((q) => q.answer), asked: !!t.answers?.asked, drafts: t.drafts ?? [], texts: textsOf(t.drafts?.[0]), status: t.status, busy: '', dirty: false };
     // 양식에 없는 프로필 값은 보내지 않는다
     for (const name of Object.keys(work.common)) if (!t.form?.fields.some((f) => f.common === name)) delete work.common[name];
     const head = el('header', {}, el('h1', {}, t.title, ' ', el('span', { id: 'status' }, tag(t.status))));

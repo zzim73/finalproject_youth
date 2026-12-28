@@ -71,11 +71,24 @@ class DraftsTest(unittest.TestCase):
         out = self.draft([confirm_for("f2", "f1", "f1", "f1", "f1", "f9")], fields=[field("f1"), field("f2")])
         self.assertEqual(([q["fieldId"] for q in out["questions"]], out["sections"]), (["f1", "f1", "f1", "f2"], []))
 
+    def test_이미_확인질문을_받은_칸은_다시_묻지_않는다(self):
+        answers = [
+            dict(fieldId="f1", question="무엇인가요?", answer="가계부 앱", more=False),
+            dict(fieldId="f1", question="자동 기록인가요?", answer="네", more=True),
+            dict(fieldId="f2", question="차별점은?", answer="간단해요", more=False),
+        ]
+        out = self.draft([confirm_for("f1", "f2")], fields=[field("f1"), field("f2")], answers=answers)
+        self.assertEqual([q["fieldId"] for q in out["questions"]], ["f2"])
+        self.assertNotIn("- f1:", self.ask.call_args.args[1])
+
     def test_확인받지_않은_짐작은_글쓰기에_넘기지_않는다(self):
-        answers = [dict(fieldId="f1", question=q, answer=a) for q, a in
-                   [("무엇인가요?", "가계부 앱"), ("5분 걸리나요?", "네"), ("그래프도 있나요?", "아니요"), ("알림도 있나요?", "")]]
+        answers = [dict(fieldId="f1", question=q, answer=a, more=m) for q, a, m in [
+            ("무엇인가요?", "가계부 앱", False), ("해외 계획이 있나요?", "아니요", False),
+            ("5분 걸리나요?", "네", True), ("그래프도 있나요?", "아니요", True), ("알림도 있나요?", "", True),
+        ]]
         out = self.draft([text(f1="가계부 앱입니다. 5분이면 됩니다."), checked(f1=[])], asked=True, answers=answers)
         for call in self.ask.call_args_list:
+            self.assertIn("해외 계획이 있나요?", call.args[1])  # 1차 질문의 "아니요"는 유지한다
             self.assertIn("5분 걸리나요?", call.args[1])
             self.assertNotIn("그래프", call.args[1])
             self.assertNotIn("알림", call.args[1])

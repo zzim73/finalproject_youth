@@ -40,6 +40,7 @@ class Answer(BaseModel):
     fieldId: str
     question: str
     answer: str
+    more: bool = False  # 초안 전에 "네/아니요"로 확인받은 질문이면 true
 
 
 class DraftRequest(QuestionRequest):
@@ -157,7 +158,9 @@ def _answers(r: DraftRequest) -> str:
 
 def _facts(r: DraftRequest) -> DraftRequest:
     """글에 쓸 답만 남긴다. 아니라고 했거나 답하지 않은 확인 질문에는 AI의 짐작이 적혀 있어서 글에 섞이면 안 된다"""
-    return r.model_copy(update={"answers": [a for a in r.answers if a.answer.strip() and not NO.fullmatch(a.answer)]})
+    return r.model_copy(update={"answers": [
+        a for a in r.answers if a.answer.strip() and (not a.more or not NO.fullmatch(a.answer))
+    ]})
 
 
 FIELD_ID = re.compile(r"\[?(?<![A-Za-z0-9])(f\d+)(?![A-Za-z0-9])\]?(?:\s*칸)?(?:(는|가|를|와|로)(?![가-힣]))?")
@@ -244,8 +247,12 @@ def confirm(s: State):
     r = s["req"]
     if r.asked:
         return {"more": []}
-    got, usage = _call(s, CONFIRM, f"{_notice(r)}\n서술 칸:\n{_fields(r.fields)}\n\n쓸 수 있는 자리: {_slots(r)}\n\n신청자의 답:\n{_answers(r)}", Confirms, "low")
-    more = [Question(fieldId=f.fieldId, question=_names(q, r.fields), example="") for f in r.fields
+    done = {a.fieldId for a in r.answers if a.more}
+    need = [f for f in r.fields if f.fieldId not in done]
+    if not need:
+        return {"more": []}
+    got, usage = _call(s, CONFIRM, f"{_notice(r)}\n서술 칸:\n{_fields(need)}\n\n쓸 수 있는 자리: {_slots(r)}\n\n신청자의 답:\n{_answers(r)}", Confirms, "low")
+    more = [Question(fieldId=f.fieldId, question=_names(q, r.fields), example="") for f in need
             for q in [q.질문 for q in got.질문들 if q.칸 == f.fieldId][:MAX_CONFIRM]]
     return {"more": more, "used": [usage]}
 
