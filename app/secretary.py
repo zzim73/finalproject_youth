@@ -49,7 +49,7 @@ def talk(message: str, profile: dict, policy_no: str | None, want: str | None = 
         found = yield from get_docs(policy_no)
         if not found:
             return answer("그 정책을 찾을 수 없어요.")
-        return answer(HEAD[found["status"]].format(found["title"]) + "\n\n" + when(found["period"], date.today()), result=for_screen(found))
+        return answer(HEAD[found["status"]].format(found["title"]) + "\n\n" + when(found["period"], date.today()), result=for_screen(found) | {"no": policy_no})
     asked = llm().with_structured_output(Request, method="json_schema", strict=True).invoke(
         [SystemMessage(UNDERSTAND), HumanMessage(message)])
     if asked.want == "그밖":

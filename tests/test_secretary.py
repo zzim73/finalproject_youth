@@ -62,6 +62,7 @@ class Talk(unittest.TestCase):
                          {"name": "신청서.hwp", "url": "https://a.kr/b", "direct": False, "checked": False, "reason": "까닭"})
         self.assertIsNone(r["result"]["docs"][1]["form"])
         self.assertNotIn("log", r["result"])
+        self.assertEqual(r["result"]["no"], "1")   # 화면의 "이 서류 작성하기" 버튼이 이 번호로 스레드를 연다
         self.assertIn("이미 마감됐다고 나와요", r["reply"])
         self.assertEqual(r["result"]["urls"], ["https://a.kr", "https://a.kr/b"])
 

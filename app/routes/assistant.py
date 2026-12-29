@@ -1,17 +1,17 @@
 """POST /internal/ai/assistant : 비서 창구. 화면이 아니라 Spring만 부른다"""
-import hmac
 import json
 import logging
 from collections.abc import Iterator
 from typing import Literal
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from .. import config, secretary
+from .. import secretary
+from .threads import only_spring
 
-router = APIRouter(prefix="/internal/ai")
+router = APIRouter(prefix="/internal/ai", dependencies=[Depends(only_spring)])
 
 
 class AssistantIn(BaseModel):
@@ -22,9 +22,7 @@ class AssistantIn(BaseModel):
 
 
 @router.post("/assistant")
-def assistant(body: AssistantIn, x_internal_key: str = Header(default="")):
-    if not config.AI_INTERNAL_KEY or not hmac.compare_digest(x_internal_key.encode(), config.AI_INTERNAL_KEY.encode()):
-        raise HTTPException(401)
+def assistant(body: AssistantIn):
     return StreamingResponse(lines(body), media_type="text/event-stream")
 
 

@@ -291,7 +291,19 @@ function link(text, url) {
   return Object.assign(document.createElement('a'), { href: url, target: '_blank', rel: 'noopener noreferrer', textContent: text });
 }
 
-function showDocs({ docs, note, urls }) {
+// 문서 작성 화면을 새 탭으로 연다. 받을 양식 링크가 여기 있어서 이 창은 그대로 둔다
+async function write(no) {
+  const tab = open('', '_blank'); // 답을 기다린 뒤에 열면 브라우저가 팝업으로 보고 막는다
+  try {
+    const { threadId } = await api('POST', '/api/threads', { itemId: 'policy:' + no, threadType: 'POLICY' });
+    (tab ?? window).location.href = '/ai/thread.html#' + threadId;
+  } catch (err) {
+    tab?.close();
+    explain(say(''), err);
+  }
+}
+
+function showDocs({ docs, note, urls, no }) {
   for (const d of docs) {
     const p = say(d.name + (d.who ? ` (${d.who})` : ''));
     const f = d.form;
@@ -302,6 +314,12 @@ function showDocs({ docs, note, urls }) {
   }
   const last = say(note ? '참고: ' + note : '공고에서 더 볼 수 있어요.');
   urls.forEach((u, i) => last.append(link(urls.length > 1 ? `공고 보기 ${i + 1}` : '공고 보기', u)));
+  if (!no || docs.every((d) => d.kind === '떼 오는 서류')) return; // 쓸 서류가 없다
+  say('받은 양식 파일을 올리면 빈칸 채우는 걸 도와드려요. 양식을 올린 뒤에는 거기 나오는 서류 목록을 기준으로 봐 주세요.');
+  const box = document.createElement('div');
+  box.className = 'opts';
+  box.append(button('이 서류 작성하기', () => write(no), 'main'));
+  $('log').append(box);
 }
 
 // ---------- 버튼으로 답 받기 ----------
