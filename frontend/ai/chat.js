@@ -1,4 +1,4 @@
-// 청년몽땅 AI 채팅: 대화 기록은 브라우저(localStorage)에 저장, 답변은 /api/chat(app/routes/chat.py → OpenAI)
+// 청년몽땅 AI 채팅: 대화 기록은 브라우저(localStorage)에 저장, 답변은 /api/chat(app/routes/chat.py → 공고 검색 → OpenAI)
 const KEY = 'youth-ai-chats';
 const $ = (id) => document.getElementById(id);
 let chats = JSON.parse(localStorage.getItem(KEY) || '[]');
@@ -27,6 +27,17 @@ function inline(s) {
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
     .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>');
+}
+
+// 답에 쓴 공고 목록. 예전에 저장된 대화에는 sources가 없다
+function sourceList(sources = []) {
+  if (!sources.length) return '';
+  const items = sources.map((s) => {
+    const title = esc(s.title);
+    return `<li>[${s.number}] ` + (/^https?:\/\//.test(s.url || '')
+      ? `<a href="${esc(s.url)}" target="_blank" rel="noopener">${title}</a>` : `${title} (링크 없음)`) + '</li>';
+  });
+  return `<div class="sources"><strong>출처</strong><ul>${items.join('')}</ul></div>`;
 }
 
 // ---------- 상단 인사 멘트 (원본처럼 타이핑) ----------
@@ -79,15 +90,15 @@ document.querySelectorAll('.side-tab').forEach((t) => (t.onclick = () => {
 }));
 
 // ---------- 메시지 ----------
-function addMsg(role, text, cls = '') {
+function addMsg(role, text, sources) {
   $('empty').style.display = 'none';
   const div = document.createElement('div');
   div.className = `msg ${role}`;
   div.innerHTML = role === 'user'
     ? `<div class="bubble"></div>`
-    : `<div class="avatar"><img src="assets/ai.gif" alt=""></div><div class="bubble ${cls}"></div>`;
+    : `<div class="avatar"><img src="assets/ai.gif" alt=""></div><div class="bubble"></div>`;
   const b = div.querySelector('.bubble');
-  if (role === 'user') b.textContent = text; else b.innerHTML = text === null ? '<span class="dots"><span></span><span></span><span></span></span>' : md(text);
+  if (role === 'user') b.textContent = text; else b.innerHTML = text === null ? '<span class="dots"><span></span><span></span><span></span></span>' : md(text) + sourceList(sources);
   $('log').appendChild(div);
   $('log').scrollTop = $('log').scrollHeight;
   return b;
@@ -97,7 +108,7 @@ function openChat(id) {
   const c = chats.find((x) => x.id === id);
   $('log').querySelectorAll('.msg').forEach((m) => m.remove());
   $('empty').style.display = c && c.messages.length ? 'none' : '';
-  (c ? c.messages : []).forEach((m) => addMsg(m.role, m.content));
+  (c ? c.messages : []).forEach((m) => addMsg(m.role, m.content, m.sources));
   renderHistory();
 }
 function newChat() { current = null; openChat(null); $('q').focus(); }
@@ -123,8 +134,8 @@ async function send(text) {
     });
     const data = await r.json();
     if (!r.ok) throw new Error(data.error || r.statusText);
-    bubble.innerHTML = md(data.reply);
-    c.messages.push({ role: 'assistant', content: data.reply });
+    bubble.innerHTML = md(data.reply) + sourceList(data.sources);
+    c.messages.push({ role: 'assistant', content: data.reply, sources: data.sources });
     c.updated = Date.now(); save(); renderHistory();
   } catch (e) {
     bubble.classList.add('error');

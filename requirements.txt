@@ -12,3 +12,4 @@ langgraph
 olefile
 pdfplumber
 python-multipart
+sentence-transformers
