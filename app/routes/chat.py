@@ -54,6 +54,7 @@ class CitedSource(BaseModel):
 class ChatOut(BaseModel):
     reply: str
     sources: list[CitedSource]
+    personal: bool   # 비서에서 프로필을 채우면 더 정확해지는 질문
 
 
 class ChatError(HTTPException):
@@ -107,7 +108,7 @@ def reply(request: RagInput, hits: list[SearchHit], verdicts: list[Verdict]) -> 
     except LlmError as e:
         raise ChatError(502, "AI_FAILED", str(e)) from e
     sources = [CitedSource(number=hits.index(h) + 1, title=h.title, url=h.url) for h in result.cited]
-    return ChatOut(reply=result.text, sources=sources)
+    return ChatOut(reply=result.text, sources=sources, personal=result.personal)
 
 
 @router.post("/chat", response_model=ChatOut)

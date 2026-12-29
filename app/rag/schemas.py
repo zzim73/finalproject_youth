@@ -256,6 +256,7 @@ class LlmReply(BaseModel):
 class Answer(BaseModel):
     text: str
     cited: list[SearchHit]
+    personal: bool   # 내 정보를 알아야 더 정확히 답할 수 있는 질문. 화면이 비서로 가는 버튼을 보여 준다
     input_tokens: int
     output_tokens: int
 

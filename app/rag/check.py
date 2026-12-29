@@ -6,10 +6,11 @@ from unittest.mock import patch
 import numpy as np
 
 from . import search
-from .answer import age_on, cited_hits, describe_hit, describe_profile, needs_review, won
+from . import answer as answer_module
+from .answer import GUEST, PERSONAL_MARK, age_on, answer, cited_hits, describe_hit, describe_profile, needs_review, won
 from .route import choice_result, parse_groups
 from .schemas import (
-    ChoiceResult, ConditionCheck, ConditionResult, DocMeta, Document, Eligibility, Profile, Round, SearchHit, Source, SourceGroup, Verdict,
+    ChoiceResult, ConditionCheck, ConditionResult, DocMeta, Document, Eligibility, JobStatus, LlmReply, Message, Profile, RagInput, Round, SearchHit, Source, SourceGroup, Verdict,
 )
 from .search import Bm25, fill_seats, grams, is_past_policy, load_vectors, merge, top
 
@@ -121,6 +122,18 @@ def main() -> None:
         {"condition": "추가 자격", "result": "확인 필요", "required": None, "mine": None, "reason": "이유", "evidence": None}]}) for i in ("i1", "i2")]
     assert describe_hit(1, linked.model_copy(update={"item_ids": ["i1", "i2"]}), from_spring).count("자격 판정") == 1
     assert needs_review([verdict(ConditionResult.NEEDS_CHECK)]) and not needs_review([verdict(ConditionResult.MET)])
+
+    # 프로필이 비었을 때만 가볍게 묻는 지시를 붙이고, 표시는 답에서 떼어 낸다
+    systems: list[str] = []
+
+    def fake_chat(system: str, _: list[Message]) -> LlmReply:
+        systems.append(system)
+        return LlmReply(text=f"끝났어요.[1]\n{PERSONAL_MARK}", input_tokens=0, output_tokens=0)
+
+    with patch.object(answer_module, "chat", fake_chat):
+        guest, member = (answer(RagInput(question="나 돼?", today=date(2026, 12, 23), profile=p), hits, [])
+                         for p in (Profile(), Profile(jobStatus=JobStatus.EMPLOYED)))
+    assert guest.text == "끝났어요.[1]" and guest.personal and GUEST in systems[0] and GUEST not in systems[1]
     print("통과")
 
 
