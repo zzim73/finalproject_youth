@@ -446,14 +446,22 @@ CREATE TABLE chunk (
   item_id VARCHAR(80) NOT NULL REFERENCES item(item_id),
   field VARCHAR(40),
   content TEXT NOT NULL,
-  embedding VECTOR(1536),
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  embedding VECTOR(1024),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  doc_id VARCHAR(80) NOT NULL,
+  model VARCHAR(100) NOT NULL,
+  model_version VARCHAR(64) NOT NULL,
+  text_hash VARCHAR(64) NOT NULL
 );
 COMMENT ON TABLE chunk IS '챗봇 검색용 조각 (RAG)';
 COMMENT ON COLUMN chunk.item_id IS '어느 공고의 조각';
 COMMENT ON COLUMN chunk.field IS '어느 칸의 글인지';
 COMMENT ON COLUMN chunk.content IS '조각 글';
 COMMENT ON COLUMN chunk.embedding IS '글의 벡터 (pgvector)';
+COMMENT ON COLUMN chunk.doc_id IS '문서 번호 (공고 여러 개를 묶은 문서는 같은 번호)';
+COMMENT ON COLUMN chunk.model IS '벡터를 만든 모델 이름';
+COMMENT ON COLUMN chunk.model_version IS '벡터를 만든 모델 버전';
+COMMENT ON COLUMN chunk.text_hash IS '글 지문 (글이 바뀌었는지 비교)';
 
 CREATE TABLE item_doc (
   item_id VARCHAR(80) PRIMARY KEY REFERENCES item(item_id),
