@@ -315,10 +315,12 @@ function showDocs({ docs, note, urls, no }) {
   const last = say(note ? '참고: ' + note : '공고에서 더 볼 수 있어요.');
   urls.forEach((u, i) => last.append(link(urls.length > 1 ? `공고 보기 ${i + 1}` : '공고 보기', u)));
   if (!no || docs.every((d) => d.kind === '떼 오는 서류')) return; // 쓸 서류가 없다
-  say('받은 양식 파일을 올리면 빈칸 채우는 걸 도와드려요. 양식을 올린 뒤에는 거기 나오는 서류 목록을 기준으로 봐 주세요.');
+  const found = docs.some((d) => d.form);
+  say((found ? '위의 양식 파일을 먼저 받아 주세요. 작성 화면에 올리면' : '빈 양식 파일은 못 찾았어요. 공고나 담당 기관에서 받은 양식이 있으면 작성 화면에 올려 주세요.')
+    + ' 빈칸 채우는 걸 도와드려요. 양식을 올린 뒤에는 거기 나오는 서류 목록을 기준으로 봐 주세요.');
   const box = document.createElement('div');
   box.className = 'opts';
-  box.append(button('이 서류 작성하기', () => write(no), 'main'));
+  box.append(button(found ? '이 서류 작성하기' : '받은 양식이 있어요', () => write(no), found ? 'main' : ''));
   $('log').append(box);
 }
 
