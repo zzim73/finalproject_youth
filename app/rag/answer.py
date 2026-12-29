@@ -6,6 +6,9 @@ from .llm import chat
 from .schemas import Answer, Message, Profile, RagInput, Role, SearchHit, Verdict
 
 UNKNOWN = "모름"
+EMPTY = "없음"
+MAN = 10_000
+EOK = 100_000_000
 PRIVATE_FIELDS = {"birthDate", "emailAlert"}   # 생년월일은 만 나이로 바꿔 보내고, 알림 동의는 답변에 필요 없다
 CITATION = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
 
@@ -42,15 +45,23 @@ def age_on(birth: date, today: date) -> int:
     return today.year - birth.year - ((today.month, today.day) < (birth.month, birth.day))
 
 
+def won(amount: int) -> str:
+    """0이 많은 숫자는 LLM이 자릿수를 잘못 읽을 수 있어 공고문처럼 쓴다: 35000000 → 3,500만원"""
+    parts = [(amount // EOK, "억"), (amount % EOK // MAN, "만"), (amount % MAN, "")]
+    return (" ".join(f"{n:,}{unit}" for n, unit in parts if n) or "0") + "원"
+
+
 def describe_profile(profile: Profile, today: date) -> str:
     lines = [f"만 나이: {age_on(profile.birthDate, today) if profile.birthDate else UNKNOWN}"]
     for name, value in profile.model_dump(mode="json", exclude=PRIVATE_FIELDS).items():
         if value is None:
             value = UNKNOWN
         elif isinstance(value, bool):
-            value = "있음" if value else "없음"
+            value = "있음" if value else EMPTY
         elif isinstance(value, list):
-            value = ", ".join(value) or "없음"
+            value = ", ".join(value) or EMPTY
+        elif name == "annualIncome":
+            value = won(value)
         lines.append(f"{Profile.model_fields[name].title}: {value}")
     return "\n".join(lines)
 
@@ -73,7 +84,7 @@ def answer(request: RagInput, hits: list[SearchHit], verdicts: list[Verdict]) ->
     documents = "\n\n".join(describe_hit(n, h, verdicts) for n, h in enumerate(hits, start=1))
     prompt = (
         f"[기준 날짜]\n{request.today}\n\n[프로필]\n{describe_profile(request.profile, request.today)}\n\n"
-        f"[문서]\n{documents}\n\n[질문]\n{request.question}"
+        f"[문서]\n{documents or EMPTY}\n\n[질문]\n{request.question}"
     )
     reply = chat(SYSTEM, [*request.history, Message(role=Role.USER, content=prompt)])
     return Answer(

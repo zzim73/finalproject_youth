@@ -1,6 +1,7 @@
 """검색: 바깥에서는 search()만 부른다. pgvector로 바꿀 때 이 파일만 갈아 끼운다"""
 import hashlib
 import os
+import warnings
 from collections import Counter, defaultdict
 from datetime import date
 from functools import lru_cache
@@ -41,7 +42,7 @@ GROUP_SOURCES: dict[SourceGroup, list[Source]] = {
 
 
 def grams(text: str) -> list[str]:
-    joined = "".join(text.split())
+    joined = "".join(text.split()).lower()   # "lh 전세"로 물어도 문서의 "LH"를 찾게
     return [joined[i:i + GRAM_SIZE] for i in range(len(joined) - GRAM_SIZE + 1)]
 
 
@@ -88,7 +89,13 @@ def is_past_policy(doc: Document, today: date) -> bool:
     if doc.source is not Source.POLICY or doc.meta.apply_end is None:
         return False
     # 정책 번호는 등록일로 시작한다. 원본의 등록일(frstRegDt)과 836건 모두 연도가 같았다
-    registered = date.fromisoformat(doc.item_ids[0].removeprefix(f"{Source.POLICY}:")[:8])
+    number = doc.item_ids[0].removeprefix(f"{Source.POLICY}:")
+    try:
+        registered = date.fromisoformat(number[:8])
+    except ValueError:
+        # 한 건 때문에 검색 전체가 멈추지 않게, 등록일을 모르는 정책은 지난 정책으로 보지 않는다
+        warnings.warn(f"정책 번호에서 등록일을 읽지 못했어요: {number}")
+        return False
     return registered.year < today.year and doc.meta.apply_end < today
 
 
@@ -99,7 +106,8 @@ def fill_seats(overall: list[int], by_group: list[list[int]], past: set[int]) ->
     dropped = past.difference(kept)
     overall = [i for i in overall if i not in dropped]
     by_group = [[i for i in r if i not in dropped] for r in by_group]
-    reserved = [i for ranking in by_group for i in ranking[:MIN_SEATS]]
+    # 보장 자리의 합이 TOP_K를 넘으면 아래 남은 자리 수가 음수가 되어 엉뚱한 문서가 들어온다
+    reserved = list(dict.fromkeys(i for ranking in by_group for i in ranking[:MIN_SEATS]))[:TOP_K]
     rest = [i for i in overall if i not in reserved][:TOP_K - len(reserved)]
     place = {i: n for n, i in enumerate(overall)}
     # 보장 자리로만 들어온 문서는 전체 순위에 없을 수 있어 맨 뒤에 둔다

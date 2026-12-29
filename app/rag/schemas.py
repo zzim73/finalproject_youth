@@ -23,6 +23,13 @@ class SourceGroup(StrEnum):
     HOUSING = "주택"
 
 
+class ChoiceResult(StrEnum):
+    """출처 고르기의 결과. 고른 출처가 없을 때 검색을 건너뛸지(없음) 전체에서 찾을지(읽지 못함)를 가른다"""
+    CHOSEN = "고름"
+    NONE = "없음"   # LLM에 보여 주고 되받는 말
+    UNREADABLE = "읽지 못함"
+
+
 class Role(StrEnum):
     # system이 없는 이유: 앞 대화에 system을 끼워 넣어 우리 원칙을 바꾸지 못하게
     USER = "user"
@@ -151,7 +158,7 @@ class Profile(BaseModel):
     jobStatus: JobStatus | None = Field(None, title="취업 상태")
     hasWorkHistory: bool | None = Field(None, title="일한 경험")
     careerMonths: int | None = Field(None, title="경력(개월)")
-    annualIncome: int | None = Field(None, title="연소득(원)")
+    annualIncome: int | None = Field(None, title="연소득")
     militaryStatus: MilitaryStatus | None = Field(None, title="병역")
     specialConditions: list[SpecialCondition] | None = Field(None, title="특별 조건")
     interests: list[Interest] | None = Field(None, title="관심 분야")
@@ -181,7 +188,8 @@ class SearchQuery(BaseModel):
 
 
 class SourceChoice(BaseModel):
-    groups: list[SourceGroup]   # 비어 있으면 전체에서 찾는다
+    groups: list[SourceGroup]
+    result: ChoiceResult
     input_tokens: int
     output_tokens: int
 
@@ -238,7 +246,8 @@ class RunRecord(BaseModel):
     """평가 결과 한 줄"""
     id: str
     query: str | None = None   # 다시 쓴 글은 실행마다 달라질 수 있어, 남겨야 검색 결과가 바뀐 이유를 찾을 수 있다
-    sources: list[SourceGroup] = []   # 틀렸을 때 출처 선택 탓인지 검색 탓인지 가린다. 비어 있으면 전체에서 찾은 것
+    sources: list[SourceGroup] = []   # 틀렸을 때 출처 선택 탓인지 검색 탓인지 가린다
+    source_choice: ChoiceResult | None = None   # sources가 빈 이유: 없음이면 검색을 건너뛴 것, 읽지 못함이면 전체에서 찾은 것
     retrieved: list[str] = []
     cited: list[str] = []
     answer: str | None = None

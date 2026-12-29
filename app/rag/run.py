@@ -12,7 +12,7 @@ from datetime import date, datetime
 from .. import config
 from .answer import answer
 from .route import choose_sources
-from .schemas import EvalCase, Profile, RunRecord
+from .schemas import ChoiceResult, EvalCase, Profile, RunRecord
 from .search import RAG_DATA, search
 from .understand import understand
 
@@ -30,11 +30,12 @@ def run_case(case: EvalCase) -> RunRecord:
         record.query = query.text
         record.input_tokens, record.output_tokens = query.input_tokens, query.output_tokens
         choice = choose_sources(query.text)
-        record.sources = choice.groups
+        record.sources, record.source_choice = choice.groups, choice.result
         record.input_tokens += choice.input_tokens
         record.output_tokens += choice.output_tokens
-        print(f"검색한 글: {query.text}\n고른 출처: {', '.join(choice.groups) or '없음(전체에서 찾기)'}\n검색된 문서:")
-        hits = search(query.text, choice.groups, case.today)
+        print(f"검색한 글: {query.text}\n고른 출처: {', '.join(choice.groups) or choice.result}\n검색된 문서:")
+        # 혜택과 무관한 말에 억지로 찾은 문서를 붙이면 비용만 들고 답에 섞일 수 있다
+        hits = [] if choice.result is ChoiceResult.NONE else search(query.text, choice.groups, case.today)
         record.retrieved = [h.doc_id for h in hits]
         for n, hit in enumerate(hits, start=1):
             print(f"  {n}. {hit.title} ({hit.doc_id})")
