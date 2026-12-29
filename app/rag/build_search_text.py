@@ -1,9 +1,6 @@
-"""DB의 공고 → 검색용 글(search_docs.jsonl, item_doc_map.csv)과 공고 목록(item.parquet). DB는 읽기만 하고 LLM은 부르지 않는다
+"""팀 DB의 공고 → 검색할 글. 서버를 켤 때 search.py가 load()로 한 번 읽는다. DB는 읽기만 하고 LLM은 부르지 않는다
 
-사용: .env에 DATABASE_URL을 넣고 .venv/bin/python -m app.rag.build_search_text
-     지금 파일을 두고 다른 폴더에 먼저 만들어 보기: ... -m app.rag.build_search_text --out data/rag_db
-
-한 줄 = 문서 1건
+문서 1건의 모양
   doc_id    묶음 열쇠 (정책·채용·문화 = 행, 훈련 = 과정, 주거 = 공고)
   replaced_item_ids  글이 같아 빠진 이전 주택 공고의 행 (주택만)
   item_ids  이 문서가 대표하는 item 행 (지역·마감 필터와 화면 연결은 이걸로)
@@ -13,19 +10,14 @@
   meta      숫자·날짜 원래 값   (필터·검증용, 임베딩하지 않음)
   check     원문 확인이 필요한 칸과 이유
 """
-import argparse
 import html
-import json
-import os
 import re
-from pathlib import Path
 
 import pandas as pd
 import psycopg
 
-from .. import config
+from .schemas import Document
 
-OUT = config.DATA / "rag"
 CONNECT_TIMEOUT_SECONDS = 15
 
 # ── 값 정리 ────────────────────────────────────────────────────────────────
@@ -295,43 +287,26 @@ def drop_reposted(docs):
 
 
 def read(db, table):
-    """이번 수집에 있는 공고만. DB는 행 순서를 정해 주지 않아서, 순서를 고정해야 임베딩을 다시 만들지 않는다"""
+    """이번 수집에 있는 공고만. DB는 행 순서를 정해 주지 않아서, 순서를 고정해야 주택 문서의 글과 검색 결과가 켤 때마다 같다"""
     cur = db.execute(f"SELECT t.* FROM {table} t JOIN item i USING (item_id) WHERE i.is_active ORDER BY item_id")
     rows = cur.fetchall()
     if not rows:
-        raise SystemExit(f"DB의 {table}에 쓸 공고가 없어요. 지금 파일을 빈 것으로 바꾸지 않게 멈춰요.")
+        raise RuntimeError(f"DB의 {table}에 쓸 공고가 없어요.")
     return pd.DataFrame(rows, columns=[c.name for c in cur.description], dtype=object)
 
 
-def main(db: psycopg.Connection, out: Path) -> None:
-    out.mkdir(parents=True, exist_ok=True)
-    docs = [*policy(read(db, "policy")), *recruit(read(db, "recruit")), *culture(read(db, "culture_event")),
-            *training(read(db, "training")), *drop_reposted(housing(read(db, "housing_rent"), "housing_rent")),
-            *drop_reposted(housing(read(db, "housing_sale"), "housing_sale"))]
-    items = read(db, "item")[["item_id", "title", "url"]].astype("string")
-    # 중간에 끊겨도 반쪽 파일이 남지 않게 모두 다 쓴 뒤 이름을 바꾼다
-    names_out = ["search_docs.jsonl", "item_doc_map.csv", "item.parquet"]
-    docs_tmp, map_tmp, items_tmp = partial = [out / f"{name}.partial" for name in names_out]
-    with docs_tmp.open("w", encoding="utf-8") as fp:
-        for d in docs:
-            fp.write(json.dumps(d, ensure_ascii=False, default=str) + "\n")
-    # 평가용 연결표: 원본 행(item_id) → 검색 문서(doc_id). replaced = 같은 글의 이전 공고 행
-    links = [(i, d["doc_id"], kind) for d in docs
-             for kind, ids in [("current", d["item_ids"]), ("replaced", d.get("replaced_item_ids", []))] for i in ids]
-    pd.DataFrame(links, columns=["item_id", "doc_id", "kind"]).to_csv(map_tmp, index=False)
-    items.to_parquet(items_tmp)
-    for path, name in zip(partial, names_out):
-        os.replace(path, out / name)
-    s = pd.DataFrame({"source": [d["source"] for d in docs], "items": [len(d["item_ids"]) for d in docs],
-                      "len": [len(d["text"]) for d in docs], "check": [bool(d["check"]) for d in docs]})
-    print(s.groupby("source").agg(docs=("len", "size"), items=("items", "sum"), len_med=("len", "median"),
-                                  len_p95=("len", lambda x: x.quantile(.95)), len_max=("len", "max"), check=("check", "sum")))
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--out", type=Path, default=OUT, help="만들 폴더 (기본: data/rag)")
-    args = parser.parse_args()
-    with psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=CONNECT_TIMEOUT_SECONDS) as conn:
-        conn.read_only = True
-        main(conn, args.out)
+def load(url: str | None) -> tuple[list[Document], pd.DataFrame]:
+    """검색할 문서와, 제목·링크가 든 공고 목록(item_id로 찾는다)"""
+    if not url:
+        raise RuntimeError(".env에 DATABASE_URL이 필요해요.")
+    try:
+        with psycopg.connect(url, connect_timeout=CONNECT_TIMEOUT_SECONDS) as db:
+            db.read_only = True
+            docs = [*policy(read(db, "policy")), *recruit(read(db, "recruit")), *culture(read(db, "culture_event")),
+                    *training(read(db, "training")), *drop_reposted(housing(read(db, "housing_rent"), "housing_rent")),
+                    *drop_reposted(housing(read(db, "housing_sale"), "housing_sale"))]
+            items = read(db, "item")[["item_id", "title", "url"]].set_index("item_id")
+    except psycopg.Error as e:
+        # 이 글은 채팅 화면까지 간다. 원래 오류 글에는 DB 주소와 계정이 들어 있어 종류만 알린다
+        raise RuntimeError(f"팀 DB에서 공고를 읽지 못했어요 ({type(e).__name__}). 지금 IP가 DB에 등록돼 있는지 확인해 주세요.") from e
+    return [Document.model_validate(d) for d in docs], items

@@ -1,6 +1,8 @@
 """LLM과 모델 없이 도는 자가 점검: .venv/bin/python -m app.rag.check"""
+import tempfile
 import warnings
 from datetime import date
+from pathlib import Path
 
 import numpy as np
 
@@ -9,7 +11,17 @@ from .route import choice_result, parse_groups
 from .schemas import (
     ChoiceResult, ConditionCheck, ConditionResult, DocMeta, Document, Eligibility, Profile, Round, SearchHit, Source, SourceGroup, Verdict,
 )
-from .search import Bm25, fill_seats, grams, is_past_policy, merge, top
+from .search import Bm25, fill_seats, grams, is_past_policy, load_vectors, merge, top
+
+
+class FakeModel:
+    """글자 수를 벡터로 주고, 무엇을 새로 만들었는지 적어 둔다"""
+    def __init__(self) -> None:
+        self.made: list[str] = []
+
+    def encode(self, texts: list[str], **_: object) -> np.ndarray:
+        self.made += texts
+        return np.array([[float(len(t))] for t in texts])
 
 
 def main() -> None:
@@ -19,6 +31,13 @@ def main() -> None:
     assert np.flatnonzero(Bm25(["청년 수당 안내", "행복주택 공고", "수당"]).scores("행복 주택")).tolist() == [1]
     assert top(np.array([1.0, 3.0, 2.0]), np.array([True, False, True])) == [2, 0]
     assert merge([[5, 7], [7, 9]]) == [7, 5, 9]   # 두 순위에 모두 있는 문서가 먼저
+
+    with tempfile.TemporaryDirectory() as folder:
+        path, model = Path(folder) / "v.npz", FakeModel()
+        assert load_vectors(["가", "나나", "가"], model, path).tolist() == [[1], [2], [1]]
+        # 순서가 바뀌고 한 건이 새로 들어와도 새 글만 만들고, 벡터는 제 글을 따라간다
+        assert load_vectors(["다다다", "나나", "가"], model, path).tolist() == [[3], [2], [1]]
+        assert model.made == ["가", "나나", "다다다"]
 
     crowd = list(range(20))
     assert fill_seats(crowd, [], set()) == crowd[:10]

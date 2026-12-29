@@ -12,12 +12,12 @@ import pandas as pd
 from sentence_transformers import SentenceTransformer
 
 from .. import config
+from .build_search_text import load
 from .schemas import Document, SearchHit, Source, SourceGroup
 
 RAG_DATA = config.DATA / "rag"
-DOCS_PATH = RAG_DATA / "search_docs.jsonl"
-ITEMS_PATH = RAG_DATA / "item.parquet"
-VECTORS_PATH = RAG_DATA / "embeddings.npz"
+# shortcut: 벡터는 아직 이 컴퓨터의 파일에 저장한다. 임베딩 모델이 정해지고 DB chunk 표의 칸 수가 맞으면 DB로 옮긴다
+VECTORS_PATH = RAG_DATA / "doc_vectors.npz"
 
 MODEL = "BAAI/bge-m3"
 REVISION = "5617a9f61b028005a4858fdac845db406aefb181"
@@ -122,29 +122,32 @@ def load_model() -> SentenceTransformer:
 
 
 def load_vectors(texts: list[str], model: SentenceTransformer, path: Path) -> np.ndarray:
-    # 문서의 순서까지 지문에 넣는다: 벡터는 몇 번째 줄인지로만 문서와 이어진다
-    digest = hashlib.sha256()
-    for text in texts:
-        digest.update(hashlib.sha256(text.encode()).digest())
-    fingerprint = digest.hexdigest()
+    """저장해 둔 벡터를 쓰고, 처음 보는 글만 새로 만든다"""
+    # 글로 찾는다: DB의 공고가 몇 건 바뀌거나 순서가 달라져도 전부 다시 만들지 않게
+    keys = [hashlib.sha256(text.encode()).hexdigest() for text in texts]
+    known: dict[str, np.ndarray] = {}
     if path.exists():
         with np.load(path) as saved:
-            if (str(saved["model"]), str(saved["revision"]), str(saved["fingerprint"])) == (MODEL, REVISION, fingerprint):
-                return saved["vectors"]
-    print(f"문서 {len(texts)}건 임베딩을 새로 만들어요.")
-    vectors = model.encode(texts, batch_size=BATCH_SIZE, normalize_embeddings=True, show_progress_bar=True)
-    # 저장 중에 끊겨도 반쪽 파일이 남지 않게 다 쓴 뒤 이름을 바꾼다
-    partial = path.with_suffix(".partial.npz")
-    np.savez(partial, vectors=vectors, model=MODEL, revision=REVISION, fingerprint=fingerprint)
-    os.replace(partial, path)
+            if (str(saved["model"]), str(saved["revision"])) == (MODEL, REVISION):
+                known = dict(zip(saved["keys"].tolist(), saved["vectors"]))
+    new = {key: text for key, text in zip(keys, texts) if key not in known}
+    if new:
+        print(f"문서 {len(new)}건 임베딩을 새로 만들어요.")
+        made = model.encode(list(new.values()), batch_size=BATCH_SIZE, normalize_embeddings=True, show_progress_bar=True)
+        known.update(zip(new, made))
+    vectors = np.stack([known[key] for key in keys])
+    if new:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # 저장 중에 끊겨도 반쪽 파일이 남지 않게 다 쓴 뒤 이름을 바꾼다
+        partial = path.with_suffix(".partial.npz")
+        np.savez(partial, vectors=vectors, keys=keys, model=MODEL, revision=REVISION)
+        os.replace(partial, path)
     return vectors
 
 
 class SearchIndex:
     def __init__(self) -> None:
-        with DOCS_PATH.open(encoding="utf-8") as f:
-            self.docs = [Document.model_validate_json(line) for line in f]
-        self.items = pd.read_parquet(ITEMS_PATH, columns=["item_id", "title", "url"]).set_index("item_id")
+        self.docs, self.items = load(config.DATABASE_URL)
         self.sources = np.array([d.source for d in self.docs])
         texts = [d.text for d in self.docs]
         self.bm25 = Bm25(texts)

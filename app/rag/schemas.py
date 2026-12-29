@@ -206,7 +206,7 @@ class DocMeta(BaseModel):
 
 
 class Document(BaseModel):
-    """search_docs.jsonl 한 줄 중 쓰는 칸"""
+    """build_search_text가 만든 문서 중 검색에 쓰는 칸"""
     doc_id: str
     source: Source
     item_ids: list[str] = Field(min_length=1)

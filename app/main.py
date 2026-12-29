@@ -25,7 +25,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     try:
         chat.warm_up()
     except (OSError, RuntimeError) as e:
-        # data/rag가 없는 팀원도 사이트와 비서는 쓸 수 있게, 서버는 켜고 채팅만 오류로 답한다
+        # DB에 연결되지 않아도 사이트와 비서는 쓸 수 있게, 서버는 켜고 채팅만 오류로 답한다
         log.error("채팅 검색을 준비하지 못했어요: %s", e)
     yield
 
