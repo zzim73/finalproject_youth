@@ -24,7 +24,7 @@ DOC = re.compile(r"(제출|구비|신청|필요|준비|첨부|증빙)\s*서류|�
 ISSUED = "떼 오는 서류"
 CLOSED = re.compile(r"(마감|종료|중단|완료)\s*(되었|되어|된|됐|됨|하였|했|합니다|안내)")
 LATER = re.compile(r"추후|향후|예정|미정")
-OPENED = {"글": "읽었어요", "파일": "파일을 읽었어요", "빈화면": "내용이 비어 있어요", "접근금지": "사이트가 막아 둬서 못 봤어요", "접속실패": "안 열렸어요"}
+OPENED = {"글": "읽었어요", "파일": "파일을 읽었어요", "빈화면": "내용이 비어 있어요", "접근금지": "열 수 없는 주소예요", "접속실패": "안 열렸어요"}
 JUDGED = {"확인됨": "맞는 양식이에요", "확인 필요": "맞는지 확실하지 않아요", "아님": "다른 양식이에요"}
 FORM_LINE = re.compile(r"신청서|지원서|동의서|서약서|계획서|서식|별지")
 
@@ -282,7 +282,7 @@ def check_form(policy: dict, book: dict, doc: str, url: str) -> dict:
     form = {"name": name, "url": url, "page": page, "year": None}
     p = open_into(book, url)
     if not p.get("text", "").strip() or p["kind"] != "파일":
-        why = "사이트가 자동 접근을 막아서 파일을 못 열었어요" if p["kind"] == "접근금지" else "파일 내용을 읽지 못했어요"
+        why = "열 수 없는 주소라 파일을 확인하지 못했어요" if p["kind"] == "접근금지" else "파일 내용을 읽지 못했어요"
         return form | {"status": "확인 필요", "reason": why}
     near = re.compile(r"서식|양식|별지|붙임")
     where = book["pages"].get(page, {}).get("text", "") if page != url else ""

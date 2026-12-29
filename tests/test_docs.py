@@ -84,6 +84,12 @@ class Web(unittest.TestCase):
             self.assertEqual(web.open_page("https://a.kr"), full)
             b.assert_called_once()
 
+    def test_refusal_is_respected(self):
+        for status in (401, 403, 429):   # 거절당하면 진짜 브라우저로 다시 들어가 보지 않는다
+            with patch.object(web, "_get", return_value=(status, "https://a.kr", {}, b"")), patch.object(web, "_browser") as b:
+                self.assertEqual(web.open_page("https://a.kr")["kind"], "접속실패")
+                b.assert_not_called()
+
     def test_redirect_is_checked_again(self):
         def check(u):
             if "inside" in u:

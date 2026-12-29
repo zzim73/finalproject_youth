@@ -1,10 +1,10 @@
-"""주소 열기: requests로 먼저, 비어 보이면 Playwright(진짜 브라우저)로 다시. robots.txt가 막은 곳은 안 연다"""
+"""주소 열기: requests로 먼저, 비어 보이면 Playwright(진짜 브라우저)로 다시.
+사용자가 물은 정책의 공개된 글 몇 개만 열기 때문에 robots.txt는 보지 않는다. 로그인·접속 거부는 뚫지 않는다"""
 import ipaddress
 import re
 import socket
 from functools import lru_cache
 from urllib.parse import unquote, urldefrag, urljoin, urlparse
-from urllib.robotparser import RobotFileParser
 
 import requests
 import urllib3
@@ -44,28 +44,6 @@ def _public(host: str) -> bool:
 def _check_public(url: str) -> None:
     p = urlparse(url)
     if p.scheme not in ("http", "https") or not p.hostname or not _public(p.hostname):
-        raise Blocked
-
-
-@lru_cache(500)
-def _robots(base: str) -> RobotFileParser | None:
-    try:
-        status, _, _, body = _get(base + "/robots.txt", _check_public, 6)
-    except (requests.RequestException, Blocked):
-        return None
-    text = body.decode("utf-8", "ignore")
-    if status != 200 or "user-agent" not in text.lower():
-        return None
-    rp = RobotFileParser()
-    rp.parse(text.splitlines())
-    return rp
-
-
-def _check(url: str) -> None:
-    _check_public(url)
-    p = urlparse(url)
-    rp = _robots(f"{p.scheme}://{p.netloc}")
-    if rp and not rp.can_fetch("*", url):
         raise Blocked
 
 
@@ -134,7 +112,7 @@ def _browser(url: str, button: str | None = None):
     """화면이 다 채워진 뒤 읽는다. button이 있으면 그 파일 단추만 눌러 (이름, 내용)을 받는다"""
     def guard(route):
         try:
-            (_check if route.request.is_navigation_request() else _check_public)(route.request.url)
+            _check_public(route.request.url)
         except Blocked:
             return route.abort()
         route.continue_()
@@ -152,7 +130,7 @@ def _browser(url: str, button: str | None = None):
                 pass   # 계속 움직이는 화면은 지금까지 뜬 것만 읽는다
             frames = [f for f in page.frames if f.url.startswith("http")]
             for f in frames:
-                _check(f.url)   # guard는 넘겨진 주소를 못 보므로 읽기 전에 한 번 더
+                _check_public(f.url)   # guard는 넘겨진 주소를 못 보므로 읽기 전에 한 번 더
             if button is None:
                 out = {"kind": "글", "text": "", "links": {}, "files": {}}
                 for f in frames:
@@ -187,10 +165,10 @@ def open_page(url: str) -> dict:
             # 신청·제출 단추를 누르는 일이 없도록 파일 이름으로 보이는 것만
             if not (FILE.search(name) or FORM.search(name)):
                 return {"kind": "접근금지"}
-            _check(page)
+            _check_public(page)
             got = _browser(page, name)
             return {"kind": "파일", "name": got[0], "text": read_file(got[1])} if got else {"kind": "접속실패"}
-        status, final, headers, body = _get(url, _check)
+        status, final, headers, body = _get(url, _check_public)
     except Blocked:
         return {"kind": "접근금지"}
     except (requests.RequestException, BrowserError, ValueError):
