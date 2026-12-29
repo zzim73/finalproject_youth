@@ -11,3 +11,8 @@ playwright
 langgraph
 langchain-openai
 pypdf
+openai
+olefile
+pdfplumber
+python-multipart
+sentence-transformers

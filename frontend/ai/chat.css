@@ -73,6 +73,8 @@ html, body { min-width: 0; font-family: 'Noto Sans KR', sans-serif; }
 .bubble ul, .bubble ol { padding-left: 20px; margin: 6px 0; }
 .bubble ul li { list-style: disc; } .bubble ol li { list-style: decimal; }
 .bubble strong { color: #222; font-weight: 700; }
+.bubble .sources { margin-top: 12px; padding-top: 10px; border-top: 1px solid #dfe2e8; font-size: 14px; }
+.bubble .sources ul { padding-left: 0; } .bubble .sources ul li { list-style: none; }
 .bubble.error { background: #fdf0f0; color: #c0392b; }
 .dots span { display: inline-block; width: 7px; height: 7px; margin: 0 2px; border-radius: 50%; background: #4066e1; animation: dot 1.2s infinite; }
 .dots span:nth-child(2) { animation-delay: .2s; } .dots span:nth-child(3) { animation-delay: .4s; }
