@@ -141,10 +141,10 @@ class Nodes(unittest.TestCase):
 
     def test_form_status(self):
         def st(**k):
-            v = {"blank_form": True, "same_program": "같음", "year": 2026, "reason": "", **k}
+            v = {"blank_form": True, "other_region": False, "same_program": "같음", "year": 2026, "reason": "", **k}
             return nodes.form_status(nodes.Verdict(**v), 2026)
-        self.assertEqual([st(), st(year=2025), st(year=None), st(same_program="다름"), st(same_program="모름"), st(blank_form=False)],
-                         ["확인됨", "확인 필요", "확인 필요", "아님", "확인 필요", "아님"])
+        self.assertEqual([st(), st(year=2025), st(year=None), st(same_program="다름"), st(same_program="모름"), st(blank_form=False), st(other_region=True)],
+                         ["확인됨", "확인 필요", "확인 필요", "아님", "확인 필요", "아님", "아님"])
 
     def test_period(self):
         def got(quote, end, kind="기간", text=None):
@@ -162,6 +162,9 @@ class Nodes(unittest.TestCase):
         self.assertIsNone(got("올해 조기 마감되었습니다", "2026-12-10", kind="마감됨")["end"])
         self.assertIsNone(got("2. 13.까지 (예산 소진 시 조기 마감)", None, kind="마감됨"))   # 마감될 수 있다는 말일 뿐
         self.assertEqual(nodes.check_period(None, {}), (None, None))
+        always = {"kind": "상시", "end": None, "budget": False, "quote": "연중 접수", "url": "p"}
+        for other in (False, True):   # 진짜 적힌 문장이라도 다른 지역 것이면 버린다
+            self.assertEqual(nodes.check_period(always | {"other_region": other}, {"p": "연중접수"})[0] is None, other)
 
     def test_period_only_from_official_sites(self):
         seen = dict.fromkeys(["https://www.sb.go.kr/a", "https://copy.com/policy/1", "https://www.artloan.kr/b", "DB"], "글")
@@ -173,7 +176,7 @@ class Nodes(unittest.TestCase):
         with patch.object(nodes, "open_page", return_value={"kind": "파일", "name": "지침.hwp", "text": text}), patch.object(nodes, "llm") as llm:
             self.assertIn("서식 1 참여 신청서", nodes.show(book, "f"))
             ask = llm().with_structured_output().invoke
-            ask.return_value = nodes.Verdict(blank_form=True, same_program="같음", year=2026, reason="")
+            ask.return_value = nodes.Verdict(blank_form=True, other_region=False, same_program="같음", year=2026, reason="")
             nodes.check_form(POLICY, book, "참여 신청서", "f")
         self.assertIn("성명 (빈칸)", ask.call_args[0][0][1].content)
 
@@ -289,7 +292,8 @@ class Graph(unittest.TestCase):
                 if data.get("kind") == "열기":
                     self.assertEqual(data["url"], "https://a.go.kr/1")
             opened.assert_called_once()
-        self.assertEqual(got, [("step", "월세 (a.go.kr 안에서)"), ("found", "1건"), ("step", "a.go.kr/1"), ("found", "안 열렸어요"),
+        self.assertEqual(got, [("step", "서울시 청년 지원 신청서 공고 (seoul.go.kr 안에서)"), ("found", "1건"),   # AI보다 먼저 코드가 서울시에서 찾는다
+                               ("step", "월세 (a.go.kr 안에서)"), ("found", "1건"), ("step", "a.go.kr/1"), ("found", "안 열렸어요"),
                                ("step", "찾은 내용이 공고에 진짜 적혀 있는지 보기")])
 
     def test_unknown_policy_stops(self):
