@@ -4,9 +4,11 @@ from datetime import date
 
 import numpy as np
 
-from .answer import age_on, cited_hits, describe_hit, describe_profile, won
+from .answer import age_on, cited_hits, describe_hit, describe_profile, needs_review, won
 from .route import choice_result, parse_groups
-from .schemas import ChoiceResult, DocMeta, Document, Eligibility, Profile, Round, SearchHit, Source, SourceGroup, Verdict
+from .schemas import (
+    ChoiceResult, ConditionCheck, ConditionResult, DocMeta, Document, Eligibility, Profile, Round, SearchHit, Source, SourceGroup, Verdict,
+)
 from .search import Bm25, fill_seats, grams, is_past_policy, merge, top
 
 
@@ -69,6 +71,17 @@ def main() -> None:
     assert [h.doc_id for h in cited_hits("가[3] 나[1, 3] 다[9] 라[0]", hits)] == ["d3", "d1"]
     shown = describe_hit(1, hits[0], [Verdict(item_id="i1", status=Eligibility.UNMET), Verdict(item_id="i2", status=Eligibility.MET)])
     assert "2027-01-05" in shown and "미충족" in shown and "i2" not in shown
+
+    def verdict(result: ConditionResult, evidence: str | None = None) -> Verdict:
+        check = ConditionCheck(condition="추가 자격", result=result, reason="이유", evidence=evidence)
+        return Verdict(item_id="i1", status=Eligibility.NEEDS_CHECK, checks=[check])
+
+    linked = hits[0].model_copy(update={"url": "https://example.com", "text": "무주택 세대주"})
+    shown = describe_hit(1, linked, [verdict(ConditionResult.NEEDS_CHECK, "무주택: 세대주")])
+    assert "추가 자격: 확인 필요 - 이유" in shown and "원문:" not in shown and "링크: https" in shown   # 이미 있는 글은 또 넣지 않는다
+    assert "원문: 공고문 참조" in describe_hit(1, linked, [verdict(ConditionResult.NEEDS_CHECK, "공고문 참조")])
+    assert "추가 자격" not in describe_hit(1, linked, [verdict(ConditionResult.NO_LIMIT)])
+    assert needs_review([verdict(ConditionResult.NEEDS_CHECK)]) and not needs_review([verdict(ConditionResult.MET)])
     print("통과")
 
 

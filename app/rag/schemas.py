@@ -223,10 +223,28 @@ class SearchHit(BaseModel):
     rounds: list[Round]
 
 
+class ConditionResult(StrEnum):
+    NO_LIMIT = "조건 없음"
+    MET = "충족"
+    UNMET = "미충족"
+    NEEDS_CHECK = "확인 필요"
+
+
+class ConditionCheck(BaseModel):
+    """조건 하나의 판정. 칸 이름과 값이 Spring의 ConditionCheck와 같다"""
+    condition: str   # 이름은 Spring이 정하고 여기서는 LLM에 보여 주기만 한다
+    result: ConditionResult
+    required: str | None = None
+    mine: str | None = None
+    reason: str
+    evidence: str | None = None
+
+
 class Verdict(BaseModel):
-    """Spring 자격 판정 결과. 아직 만드는 곳이 없어 지금은 늘 비어 있다"""
+    """Spring 자격 판정 결과. 아직 이어지지 않아 실제 실행에서는 비어 있다"""
     item_id: str
     status: Eligibility
+    checks: list[ConditionCheck] = []
 
 
 class LlmReply(BaseModel):
