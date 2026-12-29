@@ -12,6 +12,8 @@
 """
 import html
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 import pandas as pd
 import psycopg
@@ -295,18 +297,24 @@ def read(db, table):
     return pd.DataFrame(rows, columns=[c.name for c in cur.description], dtype=object)
 
 
-def load(url: str | None) -> tuple[list[Document], pd.DataFrame]:
-    """검색할 문서와, 제목·링크가 든 공고 목록(item_id로 찾는다)"""
+@contextmanager
+def connect(url: str | None) -> Iterator[psycopg.Connection]:
     if not url:
         raise RuntimeError(".env에 DATABASE_URL이 필요해요.")
     try:
         with psycopg.connect(url, connect_timeout=CONNECT_TIMEOUT_SECONDS) as db:
-            db.read_only = True
-            docs = [*policy(read(db, "policy")), *recruit(read(db, "recruit")), *culture(read(db, "culture_event")),
-                    *training(read(db, "training")), *drop_reposted(housing(read(db, "housing_rent"), "housing_rent")),
-                    *drop_reposted(housing(read(db, "housing_sale"), "housing_sale"))]
-            items = read(db, "item")[["item_id", "title", "url"]].set_index("item_id")
+            yield db
     except psycopg.Error as e:
         # 이 글은 채팅 화면까지 간다. 원래 오류 글에는 DB 주소와 계정이 들어 있어 종류만 알린다
-        raise RuntimeError(f"팀 DB에서 공고를 읽지 못했어요 ({type(e).__name__}). 지금 IP가 DB에 등록돼 있는지 확인해 주세요.") from e
+        raise RuntimeError(f"팀 DB를 쓰지 못했어요 ({type(e).__name__}). 지금 IP가 DB에 등록돼 있는지 확인해 주세요.") from e
+
+
+def load(url: str | None) -> tuple[list[Document], pd.DataFrame]:
+    """검색할 문서와, 제목·링크가 든 공고 목록(item_id로 찾는다)"""
+    with connect(url) as db:
+        db.read_only = True
+        docs = [*policy(read(db, "policy")), *recruit(read(db, "recruit")), *culture(read(db, "culture_event")),
+                *training(read(db, "training")), *drop_reposted(housing(read(db, "housing_rent"), "housing_rent")),
+                *drop_reposted(housing(read(db, "housing_sale"), "housing_sale"))]
+        items = read(db, "item")[["item_id", "title", "url"]].set_index("item_id")
     return [Document.model_validate(d) for d in docs], items

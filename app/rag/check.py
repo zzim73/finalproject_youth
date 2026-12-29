@@ -1,17 +1,29 @@
 """LLM과 모델 없이 도는 자가 점검: .venv/bin/python -m app.rag.check"""
-import tempfile
 import warnings
 from datetime import date
-from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
+from . import search
 from .answer import age_on, cited_hits, describe_hit, describe_profile, needs_review, won
 from .route import choice_result, parse_groups
 from .schemas import (
     ChoiceResult, ConditionCheck, ConditionResult, DocMeta, Document, Eligibility, Profile, Round, SearchHit, Source, SourceGroup, Verdict,
 )
 from .search import Bm25, fill_seats, grams, is_past_policy, load_vectors, merge, top
+
+
+class FakeDb:
+    """chunk 표 대신: 공고마다 한 줄"""
+    def __init__(self) -> None:
+        self.rows: dict[str, tuple[str, np.ndarray]] = {}
+
+    def read(self, _: str) -> tuple[set[tuple[str, str]], dict[str, np.ndarray]]:
+        return {(i, key) for i, (key, _) in self.rows.items()}, dict(self.rows.values())
+
+    def save(self, _: str, rows: list[tuple[str, str, str, str, np.ndarray]]) -> None:
+        self.rows.update({i: (key, vector) for i, _, _, key, vector in rows})
 
 
 class FakeModel:
@@ -32,12 +44,16 @@ def main() -> None:
     assert top(np.array([1.0, 3.0, 2.0]), np.array([True, False, True])) == [2, 0]
     assert merge([[5, 7], [7, 9]]) == [7, 5, 9]   # 두 순위에 모두 있는 문서가 먼저
 
-    with tempfile.TemporaryDirectory() as folder:
-        path, model = Path(folder) / "v.npz", FakeModel()
-        assert load_vectors(["가", "나나", "가"], model, path).tolist() == [[1], [2], [1]]
+    def doc(text: str, *items: str) -> Document:
+        return Document(doc_id=items[0], source=Source.TRAINING, item_ids=list(items), text=text, meta=DocMeta())
+
+    db, model = FakeDb(), FakeModel()
+    with patch.object(search, "read_vectors", db.read), patch.object(search, "save_vectors", db.save):
+        assert load_vectors([doc("가", "a"), doc("나나", "b"), doc("가", "c")], model, "").tolist() == [[1], [2], [1]]
         # 순서가 바뀌고 한 건이 새로 들어와도 새 글만 만들고, 벡터는 제 글을 따라간다
-        assert load_vectors(["다다다", "나나", "가"], model, path).tolist() == [[3], [2], [1]]
+        assert load_vectors([doc("다다다", "d"), doc("나나", "b", "b2"), doc("가", "a")], model, "").tolist() == [[3], [2], [1]]
         assert model.made == ["가", "나나", "다다다"]
+        assert sorted(db.rows) == ["a", "b", "b2", "c", "d"]   # 같은 글에 회차만 늘어도 그 공고의 줄이 생긴다
 
     crowd = list(range(20))
     assert fill_seats(crowd, [], set()) == crowd[:10]

@@ -1,26 +1,21 @@
-"""검색: 바깥에서는 search()만 부른다. pgvector로 바꿀 때 이 파일만 갈아 끼운다"""
+"""검색: 바깥에서는 search()만 부른다. 벡터는 팀 DB(chunk)에 있고, 켤 때 한 번 읽어 메모리에서 비교한다"""
 import hashlib
-import os
 import warnings
 from collections import Counter, defaultdict
 from datetime import date
 from functools import lru_cache
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from sentence_transformers import SentenceTransformer
 
 from .. import config
-from .build_search_text import load
+from .build_search_text import connect, load
 from .schemas import Document, SearchHit, Source, SourceGroup
-
-RAG_DATA = config.DATA / "rag"
-# shortcut: 벡터는 아직 이 컴퓨터의 파일에 저장한다. 임베딩 모델이 정해지고 DB chunk 표의 칸 수가 맞으면 DB로 옮긴다
-VECTORS_PATH = RAG_DATA / "doc_vectors.npz"
 
 MODEL = "BAAI/bge-m3"
 REVISION = "5617a9f61b028005a4858fdac845db406aefb181"
+SAVE_SIZE = 256   # 벡터를 이만큼 만들 때마다 DB에 저장
 BATCH_SIZE = 8   # 긴 문서가 한 묶음에 몰려도 메모리 16GB에서 버티도록 작게
 
 BM25_K1 = 1.2
@@ -121,28 +116,44 @@ def load_model() -> SentenceTransformer:
         raise RuntimeError(f"임베딩 모델 {MODEL}을 불러오지 못했어요: {e}") from e
 
 
-def load_vectors(texts: list[str], model: SentenceTransformer, path: Path) -> np.ndarray:
-    """저장해 둔 벡터를 쓰고, 처음 보는 글만 새로 만든다"""
+def read_vectors(url: str | None) -> tuple[set[tuple[str, str]], dict[str, np.ndarray]]:
+    """팀 DB chunk 표에서 지금 모델로 만든 것만: 저장된 (공고, 글 지문)과, 글 지문 → 벡터"""
+    mine = "FROM chunk WHERE model = %s AND model_version = %s"
+    with connect(url) as db:
+        db.read_only = True
+        saved = set(db.execute(f"SELECT item_id, text_hash {mine}", (MODEL, REVISION)).fetchall())
+        # 같은 글은 벡터도 같아 한 번만 받는다. binary: 글자로 받으면 세 배쯤 크다. 앞 4바이트는 칸 수라서 뺀다
+        rows = db.cursor(binary=True).execute(f"SELECT DISTINCT ON (text_hash) text_hash, embedding {mine}", (MODEL, REVISION))
+        return saved, {key: np.frombuffer(v, ">f4", offset=4).astype(np.float32) for key, v in rows}
+
+
+def save_vectors(url: str | None, rows: list[tuple[str, str, str, str, np.ndarray]]) -> None:
+    """(공고, 문서 번호, 글, 글 지문, 벡터)를 저장한다. 공고마다 한 줄이라 그 공고의 예전 줄은 지운다"""
+    with connect(url) as db:
+        db.execute("LOCK TABLE chunk IN SHARE ROW EXCLUSIVE MODE")   # 두 서버가 같이 켜져도 같은 공고가 두 줄이 되지 않게
+        db.execute("DELETE FROM chunk WHERE item_id = ANY(%s)", ([r[0] for r in rows],))
+        with db.cursor().copy("COPY chunk (item_id, doc_id, content, text_hash, embedding, model, model_version) FROM STDIN") as copy:
+            for *row, vector in rows:
+                copy.write_row((*row, f"[{','.join(map(str, vector))}]", MODEL, REVISION))
+
+
+def load_vectors(docs: list[Document], model: SentenceTransformer, url: str | None) -> np.ndarray:
+    """팀 DB에 저장된 벡터를 쓰고, 처음 보는 글만 새로 만들어 DB에 넣는다"""
     # 글로 찾는다: DB의 공고가 몇 건 바뀌거나 순서가 달라져도 전부 다시 만들지 않게
-    keys = [hashlib.sha256(text.encode()).hexdigest() for text in texts]
-    known: dict[str, np.ndarray] = {}
-    if path.exists():
-        with np.load(path) as saved:
-            if (str(saved["model"]), str(saved["revision"])) == (MODEL, REVISION):
-                known = dict(zip(saved["keys"].tolist(), saved["vectors"]))
-    new = {key: text for key, text in zip(keys, texts) if key not in known}
-    if new:
-        print(f"문서 {len(new)}건 임베딩을 새로 만들어요.")
-        made = model.encode(list(new.values()), batch_size=BATCH_SIZE, normalize_embeddings=True, show_progress_bar=True)
-        known.update(zip(new, made))
-    vectors = np.stack([known[key] for key in keys])
-    if new:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        # 저장 중에 끊겨도 반쪽 파일이 남지 않게 다 쓴 뒤 이름을 바꾼다
-        partial = path.with_suffix(".partial.npz")
-        np.savez(partial, vectors=vectors, keys=keys, model=MODEL, revision=REVISION)
-        os.replace(partial, path)
-    return vectors
+    keys = [hashlib.sha256(d.text.encode()).hexdigest() for d in docs]
+    saved, known = read_vectors(url)
+    fresh = [(d, key) for d, key in zip(docs, keys) if key not in known or any((i, key) not in saved for i in d.item_ids)]
+    if fresh:
+        print(f"팀 DB에 없는 문서 {len(fresh)}건의 벡터를 넣어요.")
+    # 나눠서 저장한다: 도중에 꺼져도 한 데까지는 남는다
+    for n in range(0, len(fresh), SAVE_SIZE):
+        part = fresh[n:n + SAVE_SIZE]
+        new = {key: d.text for d, key in part if key not in known}
+        if new:
+            made = model.encode(list(new.values()), batch_size=BATCH_SIZE, normalize_embeddings=True, show_progress_bar=True)
+            known.update(zip(new, made))
+        save_vectors(url, [(i, d.doc_id, d.text, key, known[key]) for d, key in part for i in d.item_ids])
+    return np.stack([known[key] for key in keys])
 
 
 class SearchIndex:
@@ -152,7 +163,7 @@ class SearchIndex:
         texts = [d.text for d in self.docs]
         self.bm25 = Bm25(texts)
         self.model = load_model()
-        self.vectors = load_vectors(texts, self.model, VECTORS_PATH)
+        self.vectors = load_vectors(self.docs, self.model, config.DATABASE_URL)
 
     def search(self, query: str, groups: list[SourceGroup], today: date) -> list[SearchHit]:
         keyword = self.bm25.scores(query)

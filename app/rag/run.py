@@ -13,9 +13,10 @@ from .. import config
 from .answer import answer
 from .route import choose_sources
 from .schemas import ChoiceResult, EvalCase, Profile, RunRecord
-from .search import RAG_DATA, search
+from .search import search
 from .understand import understand
 
+RAG_DATA = config.DATA / "rag"
 EVAL_PATH = RAG_DATA / "eval_inputs.jsonl"
 RUNS_DIR = RAG_DATA / "runs"
 SINGLE_ID = "직접 입력"
