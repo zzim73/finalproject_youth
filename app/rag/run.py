@@ -40,7 +40,7 @@ def run_case(case: EvalCase) -> RunRecord:
         record.retrieved = [h.doc_id for h in hits]
         for n, hit in enumerate(hits, start=1):
             print(f"  {n}. {hit.title} ({hit.doc_id})")
-        # Spring 자격 판정이 들어올 자리. 아직 없어서 비워 둔다
+        # 평가는 Spring 없이 돌려서 자격 판정을 비워 둔다
         result = answer(case, hits, verdicts=[])
         record.answer = result.text
         record.cited = [h.doc_id for h in result.cited]

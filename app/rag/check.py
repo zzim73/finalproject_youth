@@ -116,6 +116,10 @@ def main() -> None:
     assert "추가 자격: 확인 필요 - 이유" in shown and "원문:" not in shown and "링크: https" in shown   # 이미 있는 글은 또 넣지 않는다
     assert "원문: 공고문 참조" in describe_hit(1, linked, [verdict(ConditionResult.NEEDS_CHECK, "공고문 참조")])
     assert "추가 자격" not in describe_hit(1, linked, [verdict(ConditionResult.NO_LIMIT)])
+    # Spring이 보내는 이름(itemId·result)으로도 읽히고, 회차마다 똑같은 판정은 한 번만 들어간다
+    from_spring = [Verdict.model_validate({"itemId": i, "result": "확인 필요", "checks": [
+        {"condition": "추가 자격", "result": "확인 필요", "required": None, "mine": None, "reason": "이유", "evidence": None}]}) for i in ("i1", "i2")]
+    assert describe_hit(1, linked.model_copy(update={"item_ids": ["i1", "i2"]}), from_spring).count("자격 판정") == 1
     assert needs_review([verdict(ConditionResult.NEEDS_CHECK)]) and not needs_review([verdict(ConditionResult.MET)])
     print("통과")
 

@@ -141,8 +141,10 @@ def describe_hit(number: int, hit: SearchHit, verdicts: list[Verdict]) -> str:
     # 회차 날짜는 text에 없어서 여기서 넣지 않으면 LLM이 시작일을 알 수 없다
     lines += [f"훈련 회차: {r.start} ~ {r.end or UNKNOWN}" for r in hit.rounds]
     mine = [v for v in verdicts if v.item_id in hit.item_ids]
-    for verdict in mine:
-        lines += describe_verdict(verdict, hit.text)
+    # 회차가 여러 개인 훈련이나 단지가 여러 개인 주택은 판정이 똑같이 되풀이된다. 같은 것은 한 번만 넣는다
+    for n, verdict in enumerate(mine):
+        if all((verdict.status, verdict.checks) != (v.status, v.checks) for v in mine[:n]):
+            lines += describe_verdict(verdict, hit.text)
     if needs_review(mine) and hit.url:
         lines.append(f"링크: {hit.url}")
     return "\n".join(lines + ["</문서>"])

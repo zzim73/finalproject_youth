@@ -32,6 +32,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="청년몽땅 AI", lifespan=lifespan)
 app.include_router(chat.router)
+app.include_router(chat.internal)
 app.include_router(assistant.router)
 app.include_router(threads.router)
 app.include_router(proxy.router)

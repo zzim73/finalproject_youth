@@ -2,7 +2,7 @@
 from datetime import date
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 
 class Source(StrEnum):
@@ -241,9 +241,9 @@ class ConditionCheck(BaseModel):
 
 
 class Verdict(BaseModel):
-    """Spring 자격 판정 결과. 아직 이어지지 않아 실제 실행에서는 비어 있다"""
-    item_id: str
-    status: Eligibility
+    """Spring 자격 판정 결과. Spring은 itemId·result라는 이름으로 보낸다"""
+    item_id: str = Field(validation_alias=AliasChoices("item_id", "itemId"))
+    status: Eligibility = Field(validation_alias=AliasChoices("status", "result"))
     checks: list[ConditionCheck] = []
 
 
