@@ -13,7 +13,8 @@ from .. import config
 from .answer import answer
 from .route import choose_sources
 from .schemas import ChoiceResult, EvalCase, Profile, RunRecord
-from .search import search
+from .search import mentioned, search
+from .shortlist import shortlist
 from .understand import understand
 
 RAG_DATA = config.DATA / "rag"
@@ -36,12 +37,14 @@ def run_case(case: EvalCase) -> RunRecord:
         record.output_tokens += choice.output_tokens
         print(f"검색한 글: {query.text}\n고른 출처: {', '.join(choice.groups) or choice.result}\n검색된 문서:")
         # 혜택과 무관한 말에 억지로 찾은 문서를 붙이면 비용만 들고 답에 섞일 수 있다
-        hits = [] if choice.result is ChoiceResult.NONE else search(query.text, choice.groups, case.today)
+        hits = mentioned(case.question, case.history, case.today) or ([] if choice.result is ChoiceResult.NONE else search(query.text, choice.groups, case.today, choice.wide))
+        chosen = shortlist(case, hits, verdicts=[])
+        hits = chosen.hits
         record.retrieved = [h.doc_id for h in hits]
         for n, hit in enumerate(hits, start=1):
             print(f"  {n}. {hit.title} ({hit.doc_id})")
         # 평가는 Spring 없이 돌려서 자격 판정을 비워 둔다
-        result = answer(case, hits, verdicts=[])
+        result = answer(case, hits, [], chosen)
         record.answer = result.text
         record.cited = [h.doc_id for h in result.cited]
         record.input_tokens += result.input_tokens

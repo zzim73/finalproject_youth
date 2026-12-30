@@ -1,9 +1,11 @@
 """검색: 바깥에서는 search()만 부른다. 벡터는 팀 DB(chunk)에 있고, 켤 때 한 번 읽어 메모리에서 비교한다"""
 import hashlib
-import warnings
+import re
 from collections import Counter, defaultdict
-from datetime import date
+from datetime import date, timedelta
 from functools import lru_cache
+from itertools import zip_longest
+from urllib.parse import urlsplit
 
 import numpy as np
 import pandas as pd
@@ -11,7 +13,9 @@ from sentence_transformers import SentenceTransformer
 
 from .. import config
 from .build_search_text import connect, load
-from .schemas import Document, SearchHit, Source, SourceGroup
+from .editions import asks_past, group_editions, newer_edition
+from .schemas import Document, Message, Round, SearchHit, Source, SourceGroup
+from .understand import refers_back
 
 MODEL = "BAAI/bge-m3"
 REVISION = "5617a9f61b028005a4858fdac845db406aefb181"
@@ -25,6 +29,19 @@ CANDIDATES = 100   # 키워드·벡터에서 각각 뽑는 수
 RRF_K = 60
 TOP_K = 10
 MIN_SEATS = 3   # 고른 출처마다 보장하는 자리. 점수순으로만 채우면 한 출처가 상위 10개를 다 차지할 수 있다
+ONE_YEAR = timedelta(days=365)
+NAMED_RATIO = 0.8   # 과정 이름의 글자가 질문에 이만큼 들어 있으면 그 과정을 콕 집어 물은 것으로 본다
+BRACKETS = re.compile(r"\([^)]*\)|\[[^\]]*\]")
+NOT_LETTER = re.compile(r"[^0-9a-z가-힣]")
+OPEN_POOL = 300   # 넓은 목록 질문에서 자격을 견줄 공고 수
+EVENT_END = re.compile(r"^행사 기간: .*?(\d{4})년 (\d+)월 (\d+)일$", re.MULTILINE)
+JOB_ALIO = "https://job.alio.go.kr/recruitview.do?idx="
+YOUTH_CENTER = "https://www.youthcenter.go.kr/youthPolicy/ythPlcyTotalSearch/ythPlcyDetail/"
+FRONT_PAGES = {"", "index.do", "main.do", "index.html"}
+ALWAYS = "신청 기간: 상시 신청"
+# "홈페이지 참고"나 "개인 신청 불가"만 적힌 공고가 많아, 서류 이름이 있을 때만 준비할 것이 있다고 본다
+FORMS = re.compile(r"^제출 서류: .*?(?:신청서|지원서|원서|계획서|제안서|소개서|이력서|동의서|서약서|증명서|확인서|계약서|등본|초본|신분증|사본|생활기록부|명부)", re.MULTILINE | re.DOTALL)
+MIN_NAME = 4   # 이보다 짧은 제목("브런치")은 답의 다른 말에 우연히 들어 있을 수 있다
 MAX_PAST_POLICIES = 1   # 0으로 막지 않는 이유: 올해 공고가 아직 없으면 지난 공고가 유일한 단서일 수 있다
 
 GROUP_SOURCES: dict[SourceGroup, list[Source]] = {
@@ -79,19 +96,48 @@ def merge(rankings: list[list[int]]) -> list[int]:
     return sorted(scores, key=lambda i: (-scores[i], i))
 
 
+def notice_url(source: Source, item_id: str, url: str | None) -> str | None:
+    """공고 원문의 주소. 채용과 정책 데이터의 주소는 열에 넷이 기관 첫 화면이라 그 공고를 찾을 수 없다.
+    채용은 모두 잡알리오에, 정책은 첫 화면일 때만 온통청년에 있는 그 공고로 보낸다"""
+    number = item_id.partition(":")[2]
+    if source is Source.RECRUIT:
+        return JOB_ALIO + number
+    link = urlsplit(url or "")
+    if source is Source.POLICY and link.path.strip("/") in FRONT_PAGES and not link.query and not link.fragment:
+        return YOUTH_CENTER + number
+    return url
+
+
 def is_past_policy(doc: Document, today: date) -> bool:
-    """작년이나 그 전에 등록됐고 신청이 끝난 정책. 마감일이 없으면 끝났는지 날짜로 알 수 없어 넣지 않는다"""
-    if doc.source is not Source.POLICY or doc.meta.apply_end is None:
-        return False
-    # 정책 번호는 등록일로 시작한다. 원본의 등록일(frstRegDt)과 836건 모두 연도가 같았다
-    number = doc.item_ids[0].removeprefix(f"{Source.POLICY}:")
-    try:
-        registered = date.fromisoformat(number[:8])
-    except ValueError:
-        # 한 건 때문에 검색 전체가 멈추지 않게, 등록일을 모르는 정책은 지난 정책으로 보지 않는다
-        warnings.warn(f"정책 번호에서 등록일을 읽지 못했어요: {number}")
-        return False
-    return registered.year < today.year and doc.meta.apply_end < today
+    """신청이 끝난 지 1년이 넘은 정책. 작년에 끝난 것을 모두 막지 않는 이유: 새해 첫날에 지난해 정책이 한꺼번에 빠진다"""
+    # 마감일이 없으면 언제 끝났는지 알 수 없어 넣지 않는다. "신청 마감"으로만 적힌 글은 대부분 연도도 적혀 있지 않다
+    end = doc.meta.apply_end
+    return doc.source is Source.POLICY and end is not None and end < today - ONE_YEAR
+
+
+def open_rounds(doc: Document, today: date) -> list[Round]:
+    """아직 시작하지 않은 회차. 모집 마감일은 데이터에 없어 시작일로 본다. 오늘 시작하는 회차는 아직 모집하는 곳이 있어 남긴다"""
+    return [r for r in doc.meta.rounds if r.start >= today]
+
+
+def is_open(doc: Document, today: date) -> bool:
+    """지금 신청하거나 볼 수 있는가. "신청 마감"으로만 적혀 날짜가 없는 정책은 받는 중인지 알 수 없어 넣지 않는다"""
+    if doc.source is Source.TRAINING:
+        return bool(open_rounds(doc, today))
+    if doc.source is Source.CULTURE:
+        end = EVENT_END.search(doc.text)
+        return bool(end) and date(*map(int, end.groups())) >= today
+    return doc.meta.apply_end >= today if doc.meta.apply_end else ALWAYS in doc.text
+
+
+def course_name(title: str) -> str:
+    # "[AI융복합과정]"이나 "(Excel)"처럼 붙인 말은 물을 때 빼고 부르는 일이 많다
+    return NOT_LETTER.sub("", BRACKETS.sub("", title.lower())) or NOT_LETTER.sub("", title.lower())
+
+
+def is_named(name: str, query: str) -> bool:
+    parts = set(grams(name))
+    return bool(parts) and len(parts & set(grams(NOT_LETTER.sub("", query.lower())))) / len(parts) >= NAMED_RATIO
 
 
 def fill_seats(overall: list[int], by_group: list[list[int]], past: set[int]) -> list[int]:
@@ -164,27 +210,83 @@ class SearchIndex:
         self.bm25 = Bm25(texts)
         self.model = load_model()
         self.vectors = load_vectors(self.docs, self.model, config.DATABASE_URL)
+        self.editions = group_editions(self.docs)
+        self.courses = {i: course_name(self.items.loc[d.item_ids[0], "title"]) for i, d in enumerate(self.docs) if d.meta.rounds}
+
+    def mentioned(self, reply: str, today: date) -> list[SearchHit]:
+        """답에서 제목을 말한 공고. 답에 나온 순서대로"""
+        by_name: dict[str, list[int]] = defaultdict(list)
+        for i, doc in enumerate(self.docs):
+            by_name[NOT_LETTER.sub("", self.items.loc[doc.item_ids[0], "title"].lower())].append(i)
+        text, keyword = NOT_LETTER.sub("", reply.lower()), self.bm25.scores(reply)
+        found: dict[int, int] = {}
+        # 긴 제목부터 찾아 지운다: "2026 취업날개 서비스 지원"만 말했는데 "취업날개 서비스 지원"까지 말한 것으로 보지 않게
+        for name in sorted(by_name, key=len, reverse=True):
+            if len(name) >= MIN_NAME and name in text:
+                # 제목이 같은 과정이 여럿이면 지역과 기관까지 답과 가장 비슷한 것
+                best = max(by_name[name], key=lambda i: (bool(open_rounds(self.docs[i], today)), keyword[i]))
+                found[best] = text.index(name)
+                text = text.replace(name, " " * len(name))
+        newer = {i: newer_edition(i, self.docs, self.editions, today) for i in found}
+        ids = dict.fromkeys(i if newer[i] is None else newer[i] for i in sorted(found, key=found.get))
+        return [self.hit(self.docs[i], today, False) for i in ids][:TOP_K]
 
     def search(self, query: str, groups: list[SourceGroup], today: date) -> list[SearchHit]:
         keyword = self.bm25.scores(query)
         meaning = self.vectors @ self.model.encode(query, normalize_embeddings=True)
 
+        still_open = {i for i in self.courses if open_rounds(self.docs[i], today)}
+        open_names = {self.courses[i] for i in still_open}
+        # 이미 시작한 과정은 이름으로 물었을 때만 하나 남겨 "없다"가 아니라 "이미 시작했다"고 답하게 한다
+        named = [i for i, name in self.courses.items() if i not in still_open and name not in open_names and is_named(name, query)]
+        hidden = self.courses.keys() - still_open - set(sorted(named, key=lambda i: -keyword[i])[:1])
+        visible = np.ones(len(self.docs), dtype=bool)
+        visible[list(hidden)] = False
+
         def rank(sources: list[Source]) -> list[int]:
-            allowed = np.isin(self.sources, sources)
+            allowed = np.isin(self.sources, sources) & visible
             # 겹치는 글자가 하나도 없는 문서는 키워드 순위를 줄 근거가 없어 뺀다
             return merge([top(keyword, allowed & (keyword > 0)), top(meaning, allowed)])
 
-        by_group = [rank(GROUP_SOURCES[g]) for g in groups]
-        past = {i for i, d in enumerate(self.docs) if is_past_policy(d, today)}
-        overall = rank([s for g in groups for s in GROUP_SOURCES[g]] or list(Source))
-        return [self.hit(self.docs[i]) for i in fill_seats(overall, by_group, past)]
+        newer = {i: j for i in self.editions if (j := newer_edition(i, self.docs, self.editions, today)) is not None}
+        compare = asks_past(query, today)
 
-    def hit(self, doc: Document) -> SearchHit:
-        item = self.items.loc[doc.item_ids[0]]
+        def choose_edition(ranking: list[int]) -> list[int]:
+            if compare:
+                # 비교하려면 두 해가 다 있어야 한다. 관련 없는 정책의 지난 공고까지 자리를 차지하지 않게 맨 위만 짝을 붙인다
+                paired = [[i, *self.editions.get(i, [])] for i in ranking[:MIN_SEATS]]
+                return list(dict.fromkeys([i for pair in paired for i in pair] + ranking))
+            return list(dict.fromkeys(newer.get(i, i) for i in ranking))
+
+        by_group = [choose_edition(rank(GROUP_SOURCES[g])) for g in groups]
+        past = set() if compare else {i for i, d in enumerate(self.docs) if is_past_policy(d, today)}
+        overall = choose_edition(rank([s for g in groups for s in GROUP_SOURCES[g]] or list(Source)))
+        return [self.hit(self.docs[i], today, i in newer) for i in fill_seats(overall, by_group, past)]
+
+    def list_open(self, query: str, groups: list[SourceGroup], today: date) -> list[SearchHit]:
+        """지금 신청할 수 있는 공고를 종류마다 고르게. 질문과 비슷한 것이 앞에 온다"""
+        keyword = self.bm25.scores(query)
+        meaning = self.vectors @ self.model.encode(query, normalize_embeddings=True)
+        groups = groups or list(SourceGroup)
+        found: list[list[SearchHit]] = []
+        for group in groups:
+            ids = [i for i, d in enumerate(self.docs) if d.source in GROUP_SOURCES[group] and is_open(d, today)
+                   and newer_edition(i, self.docs, self.editions, today) is None]
+            ranked = merge([sorted(ids, key=lambda i: -scores[i]) for scores in (keyword, meaning)])[:OPEN_POOL // len(groups)]
+            found.append([self.hit(self.docs[i], today, False).model_copy(update={"open_total": len(ids)}) for i in ranked])
+        return [h for row in zip_longest(*found) for h in row if h]
+
+    def hit(self, doc: Document, today: date, has_newer: bool) -> SearchHit:
+        rounds = open_rounds(doc, today) or doc.meta.rounds
+        # 링크와 자격 판정도 남은 회차로 한다. 첫 회차의 링크를 열면 이미 끝난 모집이 나온다
+        item_ids = [r.item_id for r in rounds] or doc.item_ids
+        item, end = self.items.loc[item_ids[0]], doc.meta.apply_end
         return SearchHit(
-            doc_id=doc.doc_id, item_ids=doc.item_ids, title=item["title"],
-            url=item["url"] if pd.notna(item["url"]) else None,
-            text=doc.text, rounds=doc.meta.rounds,
+            doc_id=doc.doc_id, source=doc.source, item_ids=item_ids, title=item["title"],
+            url=notice_url(doc.source, item_ids[0], item["url"] if pd.notna(item["url"]) else None),
+            text=doc.text, rounds=rounds, started=bool(rounds) and not open_rounds(doc, today),
+            has_forms=doc.source is Source.POLICY and is_open(doc, today) and bool(FORMS.search(doc.text)),
+            past_year=end.year if doc.source is Source.POLICY and end and end.year < today.year and not has_newer else None,
         )
 
 
@@ -193,6 +295,19 @@ def _index() -> SearchIndex:
     return SearchIndex()
 
 
-def search(query: str, groups: list[SourceGroup], today: date) -> list[SearchHit]:
-    """groups가 비어 있으면 전체에서 찾는다"""
-    return _index().search(query, groups, today)
+def search(query: str, groups: list[SourceGroup], today: date, wide: bool = False) -> list[SearchHit]:
+    """groups가 비어 있으면 전체에서 찾는다. wide면 접수 중인 공고를 많이 돌려주고, 자격을 견준 뒤 shortlist가 줄인다"""
+    index = _index()
+    return index.list_open(query, groups, today) if wide else index.search(query, groups, today)
+
+
+def documents() -> list[Document]:
+    return _index().docs
+
+
+def mentioned(question: str, history: list[Message], today: date) -> list[SearchHit]:
+    """"이 공고들"처럼 앞 답의 공고를 가리켰으면 다시 찾지 않고 그 공고만. 작년과 견주는 질문은 지난 공고도 있어야 해서 새로 찾는다.
+    비어 있으면(답이 이름을 줄여 말했을 때) 평소처럼 search로 찾는다"""
+    if not refers_back(question, history) or asks_past(question, today):
+        return []
+    return _index().mentioned(history[-1].content, today)
