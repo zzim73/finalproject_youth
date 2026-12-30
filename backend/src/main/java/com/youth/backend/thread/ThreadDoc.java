@@ -15,6 +15,7 @@ class ThreadDoc {
     static final String FORM = "FORM";       // 양식에서 읽어 낸 항목과 필요 서류. 스레드마다 하나
     static final String ANSWERS = "ANSWERS"; // 사용자가 적은 값. 스레드마다 하나
     static final String DRAFT = "DRAFT";     // 초안. version을 올리며 쌓는다
+    static final String CHAT = "CHAT";       // 초안을 고치며 주고받은 말. 스레드마다 하나
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

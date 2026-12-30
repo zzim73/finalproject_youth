@@ -1,17 +1,27 @@
 """문서 작성 스레드 창구. 화면이 아니라 Spring만 부른다
 
-POST /internal/ai/forms/parse : 양식 읽기
-POST /internal/ai/questions   : 서술 칸 질문 만들기
-POST /internal/ai/drafts      : 초안과 검토, 또는 추가 질문
+POST /internal/ai/forms/parse        : 양식 읽기
+POST /internal/ai/forms/parse/stream : 양식 읽기 (SSE: step → result)
+POST /internal/ai/questions          : 서술 칸 질문 만들기
+POST /internal/ai/drafts             : 초안과 검토, 또는 추가 질문
+POST /internal/ai/drafts/stream      : 초안과 검토·채팅 수정 (SSE: step · draft.delta → result)
 """
 import hmac
+import json
+import logging
+from collections.abc import Generator, Iterator
 
 from fastapi import APIRouter, Depends, Header, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 
 from .. import config
 from ..threads import drafts, forms
 from ..threads.extract import FormError
 from ..threads.llm import LlmError
+
+log = logging.getLogger(__name__)
+SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
 def only_spring(x_internal_key: str = Header(default="")) -> None:
@@ -24,6 +34,30 @@ router = APIRouter(prefix="/internal/ai", dependencies=[Depends(only_spring)])
 STATUS = {"UNSUPPORTED_FILE": 415, "INVALID_INPUT": 400}
 
 
+def _sse(name: str, data: dict) -> str:
+    return f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+def _stream(gen: Generator[tuple[str, dict], None, BaseModel], fail_message: str) -> Iterator[str]:
+    """진행 소식(step, draft.delta)을 흘려보내고 마지막에 result나 error로 끝낸다"""
+    try:
+        while True:
+            try:
+                name, data = next(gen)
+            except StopIteration as done:
+                yield _sse("result", done.value.model_dump())
+                return
+            yield _sse(name, data)
+    except FormError as e:
+        yield _sse("error", {"code": e.code, "message": e.message})
+    except LlmError:
+        yield _sse("error", {"code": "AI_FAILED", "message": fail_message})
+    except Exception as e:
+        # 개인정보가 로그에 남지 않도록 예외 종류만 기록한다
+        log.warning("스레드 스트림 실패: %s", type(e).__name__)
+        yield _sse("error", {"code": "AI_FAILED", "message": fail_message})
+
+
 @router.post("/forms/parse")
 def parse_forms(files: list[UploadFile]) -> forms.ParsedForm:
     # 파일 개수와 크기는 Spring이 먼저 거른다
@@ -33,6 +67,17 @@ def parse_forms(files: list[UploadFile]) -> forms.ParsedForm:
         raise HTTPException(STATUS[e.code], {"code": e.code, "message": e.message}) from None
     except LlmError:
         raise HTTPException(502, {"code": "AI_FAILED", "message": "양식을 정리하지 못했어요. 다시 시도해 주세요."}) from None
+
+
+@router.post("/forms/parse/stream")
+def parse_forms_stream(files: list[UploadFile]) -> StreamingResponse:
+    # StreamingResponse가 시작되기 전에 UploadFile 바이트를 모두 읽어 둔다
+    payload = [(f.filename or "", f.file.read()) for f in files]
+    return StreamingResponse(
+        _stream(forms.parse_stream(payload), "양식을 정리하지 못했어요. 다시 시도해 주세요."),
+        media_type="text/event-stream",
+        headers=SSE_HEADERS,
+    )
 
 
 @router.post("/questions")
@@ -49,3 +94,12 @@ def make_drafts(body: drafts.DraftRequest) -> drafts.DraftResult:
         return drafts.make_drafts(body)
     except LlmError:
         raise HTTPException(502, {"code": "AI_FAILED", "message": "초안을 쓰지 못했어요. 다시 시도해 주세요."}) from None
+
+
+@router.post("/drafts/stream")
+def make_drafts_stream(body: drafts.DraftRequest) -> StreamingResponse:
+    return StreamingResponse(
+        _stream(drafts.make_drafts_stream(body), "초안을 쓰지 못했어요. 다시 시도해 주세요."),
+        media_type="text/event-stream",
+        headers=SSE_HEADERS,
+    )

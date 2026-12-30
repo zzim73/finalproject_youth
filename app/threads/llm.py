@@ -2,8 +2,10 @@
 import logging
 import re
 import time
+from collections.abc import Generator
 from functools import cache
 
+import httpx
 import openai
 from pydantic import BaseModel
 
@@ -75,3 +77,41 @@ def ask[T: BaseModel](system: str, user: str, shape: type[T], effort: str, timeo
             log.warning("LLM 실패: %s", name)
             if last or isinstance(e, (openai.APITimeoutError, openai.AuthenticationError, openai.BadRequestError)):
                 raise LlmError(name) from None  # 원래 오류에는 문서 내용이 들어 있을 수 있어 이어 붙이지 않는다
+
+
+def ask_stream[T: BaseModel](system: str, user: str, shape: type[T], effort: str, timeout: float) -> Generator[str, None, tuple[T, Usage]]:
+    """정해진 모양으로 받되 출력 텍스트 조각(JSON)을 실시간으로 내보낸다. 이미 조각을 내보낸 뒤 실패하면 중복 방지를 위해 재시도하지 않는다"""
+    if not config.OPENAI_API_KEY or not config.OPENAI_MODEL:
+        raise LlmError("설정 없음: OPENAI_API_KEY, OPENAI_MODEL")
+    start = time.monotonic()
+    for last in (False, True):
+        left = timeout - (time.monotonic() - start)
+        yielded = False
+        try:
+            with _client().with_options(timeout=max(left, 1)).responses.stream(
+                model=config.OPENAI_MODEL,
+                input=[{"role": "system", "content": system}, {"role": "user", "content": mask(user)}],
+                text_format=shape,
+                reasoning={"effort": effort},
+                max_output_tokens=60_000,
+                store=False,
+            ) as stream:
+                for event in stream:
+                    # OpenAI의 timeout은 조각 사이의 간격만 재서, 전체 시간은 여기서 확인한다
+                    if time.monotonic() - start > timeout:
+                        raise LlmError("시간 초과")
+                    if event.type == "response.output_text.delta" and event.delta:
+                        yielded = True
+                        yield event.delta
+                r = stream.get_final_response()
+            if r.output_parsed is None:
+                raise ValueError(r.status)
+            return r.output_parsed, Usage(
+                model=config.OPENAI_MODEL, inputTokens=r.usage.input_tokens, outputTokens=r.usage.output_tokens,
+                latencyMs=round((time.monotonic() - start) * 1000))
+        # 받는 도중 연결이 끊기면 openai 오류로 바뀌지 않고 httpx 오류가 그대로 온다
+        except (openai.OpenAIError, httpx.HTTPError, ValueError, RuntimeError) as e:
+            name = type(e).__name__
+            log.warning("LLM 스트림 실패: %s", name)
+            if last or yielded or isinstance(e, (openai.APITimeoutError, httpx.TimeoutException, openai.AuthenticationError, openai.BadRequestError)):
+                raise LlmError(name) from None

@@ -285,6 +285,98 @@ class ThreadDraftTest {
         restore(9).andExpect(status().isNotFound());
     }
 
+    ResultActions chat(String said, String more) throws Exception {
+        String at = JsonPath.read(detail(), "$.updatedAt");
+        fresh();
+        return mvc.perform(post("/api/threads/" + thread + "/drafts").with(me).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"updatedAt\":\"%s\",\"instruction\":\"%s\"%s}".formatted(at, said, more)));
+    }
+
+    /** 서술 칸이 둘인 초안(f3, f4) */
+    void twoDrafts() throws Exception {
+        answered("월세 때문에");
+        save("고령자", "[\"월세 때문에\"]").andExpect(status().isOk());
+        reply = "{\"questions\":[{\"fieldId\":\"f4\",\"question\":\"건강은?\",\"example\":\"\"}]}";
+        send("/questions").andExpect(status().isOk());
+        reply = """
+                {"questions":[],"skippedFields":[],"sections":[{"fieldId":"f3","text":"{성명}은 {월세}을 냅니다."},{"fieldId":"f4","text":"건강합니다. {월세}"}],
+                 "review":[{"fieldId":"f3","criterion":"가","passed":false,"details":["f3 문제"]},{"fieldId":"f4","criterion":"가","passed":false,"details":["f4 문제"]}]}""";
+        send("/drafts").andExpect(status().isOk());
+    }
+
+    @Test
+    void 채팅으로_말한_칸만_고치고_값은_보내지_않는다() throws Exception {
+        chat("짧게", "").andExpect(status().isBadRequest()); // 초안이 없음
+        twoDrafts();
+        reply = """
+                {"questions":[],"sections":[{"fieldId":"f3","text":"{월세}이 부담입니다."},{"fieldId":"f9","text":"없는 칸"}],"skippedFields":[],
+                 "review":[{"fieldId":"f3","criterion":"가","passed":true,"details":[]}],"reply":"{성명}님, 줄였어요."}""";
+        chat("홍길동 이름은 빼고 45만원만 남겨 줘", "").andExpect(status().isOk()).andExpect(jsonPath("$.reply").value("홍길동님, 줄였어요."))
+                .andExpect(jsonPath("$.draft.version").value(2)).andExpect(jsonPath("$.draft.changed[0]").value("f3"))
+                .andExpect(jsonPath("$.draft.sections.length()").value(2))
+                .andExpect(jsonPath("$.draft.sections[0].text").value("45만원이 부담입니다."))
+                .andExpect(jsonPath("$.draft.sections[1].text").value("건강합니다. 45만원"))
+                .andExpect(jsonPath("$.draft.review[0].details[0]").value("f4 문제")).andExpect(jsonPath("$.draft.review[1].passed").value(true));
+        assertThat(gotBody).doesNotContain("홍길동", "45만원");
+        assertThat((String) JsonPath.read(gotBody, "$.instruction")).isEqualTo("{성명} 이름은 빼고 {월세}만 남겨 줘");
+        assertThat((String) JsonPath.read(gotBody, "$.sections[0].text")).isEqualTo("{성명}은 {월세}을 냅니다.");
+
+        String after = detail();
+        assertThat((List<String>) JsonPath.read(after, "$.chat.turns[*].who")).containsExactly("me", "ai");
+        assertThat((Integer) JsonPath.read(after, "$.chat.turns[1].version")).isEqualTo(2);
+
+        // 되묻기만 하면 새 글을 만들지 않는다. 앞의 말도 값을 가려서 보낸다
+        reply = "{\"questions\":[],\"sections\":[],\"review\":[],\"skippedFields\":[],\"reply\":\"어느 칸인가요?\"}";
+        chat("더 길게", "").andExpect(status().isOk()).andExpect(jsonPath("$.draft").isEmpty()).andExpect(jsonPath("$.reply").value("어느 칸인가요?"));
+        assertThat(gotBody).doesNotContain("홍길동", "45만원");
+        assertThat((List<?>) JsonPath.read(gotBody, "$.turns")).hasSize(2);
+        assertThat((List<Integer>) JsonPath.read(detail(), "$.drafts[*].version")).containsExactly(2, 1);
+        restore(1).andExpect(jsonPath("$.draft.sections[0].text").value("홍길동은 45만원을 냅니다."));
+    }
+
+    @Test
+    void 직접_고친_글은_동의해야_가려서_보낸다() throws Exception {
+        twoDrafts();
+        save("고령자", "null").andExpect(status().isOk());
+        String at = JsonPath.read(detail(), "$.updatedAt");
+        fresh();
+        mvc.perform(put("/api/threads/" + thread + "/answers").with(me).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(
+                "{\"updatedAt\":\"%s\",\"applicantType\":\"고령자\",\"common\":{\"성명\":\"홍길동\"},\"sections\":{\"f3\":\"홍길동이 직접 고침\"}}".formatted(at))).andExpect(status().isOk());
+        int before = calls;
+        chat("더 짧게", "").andExpect(status().isBadRequest());
+        assertThat(calls).isEqualTo(before);
+        assertThat((Object) JsonPath.read(detail(), "$.chat")).isNull();
+
+        reply = "{\"questions\":[],\"sections\":[{\"fieldId\":\"f4\",\"text\":\"튼튼합니다.\"}],\"review\":[],\"skippedFields\":[],\"reply\":\"네\"}";
+        chat("더 짧게", ",\"agreed\":true").andExpect(status().isOk())
+                .andExpect(jsonPath("$.draft.sections[0].text").value("홍길동이 직접 고침")).andExpect(jsonPath("$.draft.sections[0].edited").value(true));
+        assertThat((String) JsonPath.read(gotBody, "$.sections[0].text")).isEqualTo("{성명}이 직접 고침");
+        chat("한 번 더", "").andExpect(status().isOk()); // 동의는 한 번만 받는다
+    }
+
+    @Test
+    void 채팅이_실패하거나_막히면_아무것도_남기지_않는다() throws Exception {
+        twoDrafts();
+        int before = calls;
+        chat(" ", "").andExpect(status().isBadRequest());
+        chat("900101-1234567 넣어 줘", "").andExpect(status().isBadRequest());
+        chat("가".repeat(1001), "").andExpect(status().isBadRequest());
+        assertThat(calls).isEqualTo(before);
+        code = 502;
+        reply = "{}";
+        chat("짧게", "").andExpect(status().isBadGateway());
+        String after = detail();
+        assertThat((Object) JsonPath.read(after, "$.chat")).isNull();
+        assertThat((List<?>) JsonPath.read(after, "$.drafts")).hasSize(1);
+        assertThat(forms.running).isEmpty();
+    }
+
+    @Test
+    void 저장된_값은_긴_것부터_한_번에_가린다() {
+        assertThat(ThreadDraftService.hide("서울시 마포구 서울시 {구} 3명", Map.of("시", "서울시", "주소", "서울시 마포구", "수", "3", "구", "구}")))
+                .isEqualTo("{주소} {시} {구} 3명");
+    }
+
     @Test
     void 고칠_수_없는_글은_막는다() throws Exception {
         edit("{\"f3\":\"글\"}").andExpect(status().isBadRequest()); // 초안이 없음

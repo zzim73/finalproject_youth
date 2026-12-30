@@ -10,8 +10,10 @@ import com.youth.backend.thread.ThreadDtos.ThreadDetail;
 import com.youth.backend.thread.ThreadDtos.ThreadList;
 import com.youth.backend.thread.ThreadDtos.WriteRequest;
 import com.youth.backend.thread.ThreadDtos.WriteResult;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -68,6 +70,13 @@ public class ThreadController {
         return forms.upload(userId, id, files);
     }
 
+    /** 양식 올리기(SSE). Accept: text/event-stream이면 진행 단계를 흘려보낸다 */
+    @PostMapping(value = "/{id:\\d{1,18}}/form", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    void uploadStream(@AuthenticationPrincipal Long userId, @PathVariable Long id,
+                      @RequestParam(required = false) List<MultipartFile> files, HttpServletResponse screen) {
+        forms.uploadStream(userId, id, files, screen);
+    }
+
     /** 임시저장: 신청 유형과 적은 값을 통째로 바꿔 저장한다 */
     @PutMapping("/{id:\\d{1,18}}/answers")
     AnswersSaved save(@AuthenticationPrincipal Long userId, @PathVariable Long id, @Valid @RequestBody AnswersRequest request) {
@@ -80,11 +89,19 @@ public class ThreadController {
         return drafts.questions(userId, id, request.updatedAt());
     }
 
-    /** 저장된 답으로 초안 쓰기. 답이 부족하면 초안 대신 추가 질문이 온다 (한 번만). baseVersion이 있으면 그 글로 돌아간다 */
+    /** 저장된 답으로 초안 쓰기. 답이 부족하면 초안 대신 추가 질문이 온다 (한 번만). baseVersion이 있으면 그 글로 돌아가고, instruction이 있으면 말한 칸만 고친다 */
     @PostMapping("/{id:\\d{1,18}}/drafts")
     WriteResult draft(@AuthenticationPrincipal Long userId, @PathVariable Long id, @Valid @RequestBody WriteRequest request) {
+        if (request.instruction() != null) return drafts.revise(userId, id, request);
         return request.baseVersion() == null ? drafts.write(userId, id, request.updatedAt())
                 : drafts.restore(userId, id, request.updatedAt(), request.baseVersion());
+    }
+
+    /** 초안 쓰기·채팅 수정·돌아가기(SSE). Accept: text/event-stream이면 단계와 글자 조각을 흘려보낸다 */
+    @PostMapping(value = "/{id:\\d{1,18}}/drafts", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    void draftStream(@AuthenticationPrincipal Long userId, @PathVariable Long id,
+                     @RequestBody WriteRequest request, HttpServletResponse screen) {
+        drafts.draftStream(userId, id, request, screen);
     }
 
     /** 승인하고 저장 완료로 바꾸기. 신청과 제출은 하지 않는다 */

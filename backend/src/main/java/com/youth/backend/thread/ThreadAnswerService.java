@@ -111,7 +111,10 @@ public class ThreadAnswerService {
             if (section == null || text == null) throw new ApiException(ErrorCode.INVALID_INPUT);
             check("초안", text, MAX_TEXT);
             // 고친 글은 AI가 검토하지 않았으므로 표시해 둔다
-            if (!text.equals(section.path("text").asString(""))) section.put("text", text).put("edited", true);
+            if (!text.equals(section.path("text").asString(""))) {
+                section.put("text", text).put("edited", true);
+                section.remove("raw"); // 값을 넣기 전의 글과 달라졌다
+            }
         });
         latest.rewrite(json.writeValueAsString(draft));
     }
@@ -167,7 +170,7 @@ public class ThreadAnswerService {
     }
 
     /** where는 어디가 문제인지 알려 줄 말. 적은 값은 안내에 넣지 않는다 */
-    private static void check(String where, String value, int max) {
+    static void check(String where, String value, int max) {
         if (value.length() > max) throw new ApiException(ErrorCode.INVALID_INPUT, where + "에는 " + max + "자까지 적을 수 있어요.");
         // 법인등록번호는 주민등록번호와 모양이 같아서 그 칸은 넘어간다. 양식마다 띄어쓰기가 다르다
         if (!where.replaceAll("\\s", "").contains("법인등록번호") && RRN.matcher(value).find() || ACCOUNT.matcher(value).find())

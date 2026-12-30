@@ -1,4 +1,4 @@
-"""서술 칸: 질문 만들기(LLM 1번) / 확인 질문 → 작성 ⇄ 검토 (LangGraph)
+"""서술 칸: 질문 만들기(LLM 1번) / 확인 질문 → 작성 ⇄ 검토 (LangGraph) / 채팅으로 고치기 ⇄ 검토
 
 신청자는 칸마다 질문 하나에만 직접 적는다. 모자란 것은 AI가 짐작해 "네/아니요"로 확인받고, "네"라고 한 것만 사실로 쓴다.
 
@@ -7,7 +7,8 @@ Spring은 저장해 둔 양식 읽기 결과(notice, fields, criteria)를 그대
 import operator
 import re
 import time
-from typing import Annotated, TypedDict
+from collections.abc import Generator
+from typing import Annotated, Literal, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
@@ -43,9 +44,23 @@ class Answer(BaseModel):
     more: bool = False  # 초안 전에 "네/아니요"로 확인받은 질문이면 true
 
 
+class Section(BaseModel):
+    fieldId: str
+    text: str
+
+
+class Turn(BaseModel):
+    who: Literal["신청자", "도우미"]
+    text: str
+
+
 class DraftRequest(QuestionRequest):
     answers: list[Answer]
     asked: bool = False    # 추가 질문을 이미 했으면 true. 다시 묻지 않고 바로 쓴다
+    # 아래 셋은 채팅으로 고칠 때만 온다. 개인 값은 Spring이 {성명}처럼 바꿔 보낸다
+    instruction: str | None = None
+    sections: list[Section] = []  # 지금 글
+    turns: list[Turn] = []        # 앞에서 주고받은 말
 
 
 class Question(BaseModel):
@@ -57,11 +72,6 @@ class Question(BaseModel):
 class QuestionResult(BaseModel):
     questions: list[Question]
     usage: llm.Usage
-
-
-class Section(BaseModel):
-    fieldId: str
-    text: str
 
 
 class ReviewItem(BaseModel):
@@ -76,6 +86,7 @@ class DraftResult(BaseModel):
     sections: list[Section]
     review: list[ReviewItem]
     skippedFields: list[str]   # 꼭 쓰지 않아도 되는데 답이 없어 건너뛴 칸
+    reply: str = ""            # 채팅으로 고칠 때 하는 말. 이때 sections에는 고친 칸만 있다
     usage: llm.Usage
 
 
@@ -121,6 +132,27 @@ class 확인(BaseModel):
 
 class Review(BaseModel):
     검토: list[확인]
+
+
+class 고침(BaseModel):
+    칸: str
+    글: str
+
+
+class Revision(BaseModel):
+    요청의_뜻: str  # 고치기 전에 어느 칸을 어떻게 바꿔 달라는 말인지 정하게 한다
+    고친_칸: list[고침]
+    말: str
+
+
+class 고침확인(BaseModel):
+    칸: str
+    지어낸_내용: list[str]
+    안_지킨_요청: list[str]
+
+
+class RevisionCheck(BaseModel):
+    검토: list[고침확인]
 
 
 CRITERIA = {"지어낸_내용": "답에 없는 내용을 쓰지 않음", "빠진_답": "중요한 답을 빠뜨리지 않음", "고칠_점": "칸의 안내와 분량에 맞음"}
@@ -230,6 +262,121 @@ def _call(s: State, system: str, user: str, shape, effort: str):
     return llm.ask(system, f"<자료>\n{user}\n</자료>", shape, effort, left)
 
 
+_ESCAPES = {"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f"}
+
+
+class _SectionStream:
+    """OpenAI Structured Outputs JSON 조각에서 '칸'·'글' 본문과 '요청의_뜻'을 증분 추출한다 ('핵심', '말'은 제외)"""
+
+    def __init__(self, valid_ids: set[str]):
+        self.valid_ids = valid_ids
+        self.in_str = False
+        self.esc = False
+        self.uni: str | None = None
+        self.last_key: str | None = None
+        self.expect_value_for: str | None = None
+        self.capture: str | None = None
+        self.buf: list[str] = []
+        self.current_field: str | None = None
+        self.intent: str | None = None
+
+    def feed(self, chunk: str) -> list[tuple[str, str]]:
+        out: list[tuple[str, str]] = []
+        piece: list[str] = []
+        piece_field: str | None = None
+
+        def flush() -> None:
+            nonlocal piece_field
+            if piece and piece_field is not None:
+                out.append((piece_field, "".join(piece)))
+                piece.clear()
+            piece_field = None
+
+        def emit(ch: str) -> None:
+            nonlocal piece_field
+            if self.capture in (None, "칸", "요청의_뜻"):
+                self.buf.append(ch)
+            elif self.capture == "글" and self.current_field in self.valid_ids:
+                if piece_field != self.current_field:
+                    flush()
+                    piece_field = self.current_field
+                piece.append(ch)
+
+        for ch in chunk:
+            if not self.in_str:
+                if ch == '"':
+                    self.in_str = True
+                    self.esc = False
+                    self.uni = None
+                    self.capture = self.expect_value_for
+                    self.buf.clear()
+                elif ch == ":":
+                    self.expect_value_for = self.last_key
+                elif ch in (",", "[", "{", "]", "}"):
+                    self.expect_value_for = None
+                    if ch == "}":
+                        flush()
+                        self.current_field = None
+                continue
+
+            if self.uni is not None:
+                self.uni += ch
+                if len(self.uni) == 4:
+                    try:
+                        emit(chr(int(self.uni, 16)))
+                    except ValueError:
+                        pass
+                    self.uni = None
+                continue
+
+            if self.esc:
+                self.esc = False
+                if ch == "u":
+                    self.uni = ""
+                else:
+                    emit(_ESCAPES.get(ch, ch))
+                continue
+
+            if ch == "\\":
+                self.esc = True
+            elif ch == '"':
+                self.in_str = False
+                if self.capture is None:
+                    self.last_key = "".join(self.buf)
+                elif self.capture == "칸":
+                    self.current_field = "".join(self.buf).strip()
+                elif self.capture == "요청의_뜻":
+                    self.intent = "".join(self.buf).strip() or None
+                elif self.capture == "글":
+                    flush()
+                self.capture = None
+            else:
+                emit(ch)
+
+        flush()
+        return out
+
+
+def _call_stream(s: State, system: str, user: str, shape, effort: str, fields: list[forms.Field], pass_no: int):
+    left = s["deadline"] - time.monotonic()
+    if left <= 0:
+        raise llm.LlmError("시간 초과")
+    parser = _SectionStream({f.fieldId for f in fields})
+    sent_intent = False
+    gen = llm.ask_stream(system, f"<자료>\n{user}\n</자료>", shape, effort, left)
+    try:
+        while True:
+            chunk = next(gen)
+            deltas = parser.feed(chunk)
+            if not sent_intent and parser.intent:
+                sent_intent = True
+                yield "step", {"stage": "revise", "message": _names(parser.intent, fields)}
+            for fid, piece in deltas:
+                yield "draft.delta", {"fieldId": fid, "text": piece, "pass": pass_no}
+    except StopIteration as e:
+        return e.value
+
+
 CONFIRM = RULE + """신청자가 짧게 답한 것을 읽고, 좋은 글을 쓰는 데 모자란 것을 짐작해서 "네/아니요"로 확인받을 질문을 만든다. 신청자는 누르기만 하고, "네"라고 한 것은 신청서에 사실로 들어간다.
 - 칸마다 3개를 만든다. 모두 받아야 한 칸에 300자를 쓸 재료가 된다. 답이 이미 자세해도 적어도 2개는 만든다. 답에 있는 것을 한 걸음 더 구체적으로 묻는다.
 - 3개는 서로 다른 것을 묻는다. 먼저 칸 이름과 안내가 묻는데 답에 없는 것을 고르고, 남는 자리는 글을 구체적으로 만드는 것에서 고른다: 어떤 상황에서 쓰거나 필요한지, 어떤 순서나 방법으로 하는지, 지금은 무엇이 불편한지, 무엇이 달라지는지.
@@ -298,14 +445,31 @@ def _keep_slots(text: str, slots: list[str]) -> str:
     return SLOT.sub(lambda m: f"{{{m[1].strip()}}}" if m[1].strip() in slots else f"[확인 필요: {m[1].strip() or '값'}]", text)
 
 
-def write(s: State):
+def _write_prompt(s: State) -> tuple[DraftRequest, str, str]:
     r, again = _facts(s["req"]), ""
     if s.get("review"):
         again = "\n\n이전 초안:\n" + _draft(s) + "\n\n검토에서 나온 문제(모두 고치고, 문제없는 문장은 살린다):\n" + "\n".join(
             f"[{i}] " + " / ".join(f"{k}: {v}" for k, v in c.items() if v) for i, c in s["review"].items() if any(c.values()))
+    user = f"{_notice(r)}\n서술 칸:\n{_fields(r.fields)}\n\n쓸 수 있는 자리: {_slots(r)}\n\n신청자의 답:\n{_answers(r)}{again}"
+    return r, user, again
+
+
+def write(s: State):
+    r, user, again = _write_prompt(s)
     try:
-        got, usage = _call(s, WRITE, f"{_notice(r)}\n서술 칸:\n{_fields(r.fields)}\n\n쓸 수 있는 자리: {_slots(r)}\n\n신청자의 답:\n{_answers(r)}{again}",
-                           Draft, "low" if again else "medium")  # 고칠 곳을 이미 알고 있어서 오래 생각하지 않아도 된다
+        got, usage = _call(s, WRITE, user, Draft, "low" if again else "medium")  # 고칠 곳을 이미 알고 있어서 오래 생각하지 않아도 된다
+    except llm.LlmError:
+        if not again:
+            raise
+        return {"failed": True}
+    texts = {d.칸: _names(_keep_slots(d.글.strip(), r.slots), r.fields) for d in got.초안}
+    return {"draft": {f.fieldId: texts.get(f.fieldId, "") for f in r.fields}, "writes": s.get("writes", 0) + 1, "used": [usage]}
+
+
+def _write_stream(s: State, pass_no: int) -> Generator[tuple[str, dict], None, dict]:
+    r, user, again = _write_prompt(s)
+    try:
+        got, usage = yield from _call_stream(s, WRITE, user, Draft, "low" if again else "medium", r.fields, pass_no)
     except llm.LlmError:
         if not again:
             raise
@@ -400,17 +564,136 @@ graph = _g.compile()
 EMPTY = re.compile(r"\s*(없음|없다|없어요|없습니다|해당\s*없음|아니요)?[\s.]*")
 
 
-def make_drafts(r: DraftRequest) -> DraftResult:
+# ── 채팅으로 고치기 ──
+REVISE = RULE + """너는 신청서 글쓰기 도우미 "몽땅이"다. 신청자가 이미 쓴 초안을 보고 고쳐 달라고 말한다. 맨 끝의 "신청자의 말"만 따르고, 말한 것만 고친다.
+
+어느 칸을 고칠지
+- 신청자의 말이 가리키는 칸만 고친다. 칸 이름을 줄여 말해도 알아듣는다("동기" → "지원동기"). "전부", "모두"라고 하면 모든 칸을 고친다. 글을 쓴 칸이 하나뿐이면 그 칸이다. 앞에서 주고받은 말이 있으면 이어서 이해한다.
+- 칸이 여럿인데 어느 칸인지 알 수 없으면 고친_칸을 비우고, 말에서 칸 이름을 들어 어느 칸인지 묻는다. 짐작해서 고치지 않는다.
+- 글을 고쳐 달라는 말이 아니면(질문, 인사, 신청과 상관없는 말) 고친_칸을 비우고 짧게 답한다. 자격이 된다거나 뽑힌다고 단정하지 않는다.
+
+어떻게 고칠지
+- 고친 칸은 글 전체를 다시 적는다. 요청과 상관없는 문장은 그대로 둔다. 고치지 않은 칸은 고친_칸에 넣지 않는다.
+- 새로 쓸 수 있는 사실은 신청자의 답, 지금 글, 신청자가 채팅에서 말한 것뿐이다. 없는 경험, 숫자, 실적, 일정, 계획을 만들지 않는다. "숫자를 넣어 줘", "더 자세히"처럼 재료가 필요한데 없으면 있는 것만 풀어 쓰고, 꼭 필요한 자리는 [확인 필요: 무엇]으로 남긴 뒤 말에서 무엇을 알려 주면 좋은지 묻는다.
+- 신청자가 거짓으로 꾸며 달라고 하면 그 부분은 고치지 않고, 사실만 쓸 수 있다고 말한다.
+- {월세}처럼 중괄호로 적힌 것은 신청자의 값이 들어갈 자리다. 글자 그대로 두고, 목록에 없는 자리를 새로 만들지 않는다. 값을 짐작하지 않는다.
+- [확인 필요: 무엇]은 신청자가 그 내용을 알려 줬을 때만 채운다.
+- 신청서 문체(~합니다)를 지킨다. 칸에 "~자 이내" 제한이 있으면 넘지 않는다. 신청자가 길이를 말하면 "분량"보다 신청자의 말이 먼저다. "더 짧게"라고만 하면 지금 글의 3분의 2쯤으로 줄인다.
+
+말
+- 신청자에게 하는 말이다. ~했어요, ~까요? 말투로 한두 문장만 쓴다. 무엇을 어떻게 바꿨는지 말하고, 고친 글을 되풀이해 적지 않는다."""
+
+CHECK = RULE + """신청자의 말대로 고친 글을 고치기 전 글과 대조한다.
+- 지어낸_내용: 고치면서 새로 들어간 사실 가운데 신청자의 답, 고치기 전 글, 신청자가 채팅에서 한 말 어디에도 근거가 없는 것. 고친 글의 표현을 그대로 옮긴다. 같은 뜻을 다르게 쓴 것, 답에서 바로 따라오는 뜻, [확인 필요] 표시, {월세} 같은 자리는 문제가 아니다.
+- 안_지킨_요청: 마지막 "신청자의 말"이 바꿔 달라고 했는데 바뀌지 않은 것. 재료가 없어 [확인 필요]로 남긴 것은 문제가 아니다.
+- 문제가 없으면 빈 목록이다. 고친 칸을 하나씩 적는다."""
+
+REVISE_NEEDS = 20  # 다시 고치고 검토할 시간이 이만큼 안 남았으면 지금 글과 검토 결과를 돌려준다
+
+
+def _revise_context(r: DraftRequest):
+    now = {s.fieldId: s.text for s in r.sections}
+    fields = [f for f in r.fields if f.fillBy == "AI" and f.fieldId in now]
+    s: State = {"deadline": time.monotonic() + TIMEOUT}
+    facts, said, used = _facts(r), llm.mask_landline(r.instruction or "").strip(), []
+    talk = "\n".join(f"{t.who}: {llm.mask_landline(t.text)}" for t in r.turns) or "없음"
+    base = (f"{_notice(r)}\n서술 칸:\n{_fields(fields)}\n\n쓸 수 있는 자리: {_slots(r)}\n\n신청자의 답:\n{_answers(facts)}\n\n"
+            "지금 글:\n" + "\n".join(f"[{f.fieldId}] {llm.mask_landline(now[f.fieldId])}" for f in fields) + f"\n\n앞에서 주고받은 말:\n{talk}")
+    ask = f"\n\n신청자의 말: {said}"
+    known = _numbers(" ".join([said, *now.values(), *(a.question + " " + a.answer for a in facts.answers), *(t.text for t in r.turns if t.who == "신청자"),
+                               *(f"{f.label} {f.section}" for f in fields)]))
+
+    def parse_revision(got: Revision) -> tuple[dict[str, str], str]:
+        texts = {c.칸: _names(_keep_slots(c.글.strip(), r.slots), fields) for c in got.고친_칸 if c.칸 in now}
+        return {i: t for i, t in texts.items() if t and t != now[i]}, _names(got.말.strip(), fields)
+
+    def check(new: dict[str, str]) -> dict[str, dict[str, list[str]]]:
+        out = {i: {"지어낸_내용": [f"답에 없는 숫자 {n}" for n in sorted(_numbers(MARK.sub("", t)) - known)], "고칠_점": []} for i, t in new.items()}
+        for f in fields:
+            if f.fieldId in new and f.maxLength and len(new[f.fieldId]) > f.maxLength:
+                out[f.fieldId]["고칠_점"].append(f"{f.maxLength}자를 넘음 (지금 {len(new[f.fieldId])}자)")
+        got, usage = _call(s, CHECK, base + "\n\n고친 글:\n" + "\n".join(f"[{i}] {t}" for i, t in new.items()) + ask, RevisionCheck, "low")
+        used.append(usage)
+        for c in got.검토:
+            if c.칸 in out:
+                out[c.칸]["지어낸_내용"] += c.지어낸_내용
+                out[c.칸]["고칠_점"] += c.안_지킨_요청
+        return out
+
+    def build(new: dict[str, str], found: dict[str, dict[str, list[str]]], reply: str) -> DraftResult:
+        return DraftResult(
+            questions=[], sections=[Section(fieldId=i, text=t) for i, t in new.items()],
+            review=[ReviewItem(fieldId=i, criterion=CRITERIA[k], passed=not v, details=[_names(d, fields) for d in v]) for i, c in found.items() for k, v in c.items()],
+            skippedFields=[], reply=reply or ("말씀하신 대로 고쳤어요." if new else "어느 칸을 어떻게 고칠지 조금 더 알려 주세요."), usage=_total(used))
+
+    return now, fields, s, used, base, ask, parse_revision, check, build
+
+
+def revise(r: DraftRequest) -> DraftResult:
+    """말한 칸만 고친다. 고친 칸만 돌려주므로 나머지 칸은 달라질 수 없다"""
+    _, _, s, used, base, ask, parse_revision, check, build = _revise_context(r)
+
+    def write_rev(again: str = "") -> tuple[dict[str, str], str]:
+        got, usage = _call(s, REVISE, base + again + ask, Revision, "low")
+        used.append(usage)
+        return parse_revision(got)
+
+    new, reply = write_rev()
+    found = check(new) if new else {}
+    problems = "\n".join(f"[{i}] " + " / ".join(d for v in c.values() for d in v) for i, c in found.items() if any(c.values()))
+    if problems and s["deadline"] - time.monotonic() > REVISE_NEEDS:
+        try:
+            better, words = write_rev("\n\n방금 고친 글:\n" + "\n".join(f"[{i}] {t}" for i, t in new.items())
+                                      + f"\n\n검토에서 나온 문제(모두 고친 글을 다시 적는다):\n{problems}")
+            if better:
+                found, new, reply = check(better), better, words
+        except llm.LlmError:
+            pass  # 앞에서 고치고 검토까지 마친 글과 문제를 그대로 알려 준다
+    return build(new, found, reply)
+
+
+def revise_stream(r: DraftRequest) -> Generator[tuple[str, dict], None, DraftResult]:
+    """채팅으로 고치기(SSE): 단계(step)와 고친 칸의 글자(draft.delta)를 흘려보내고 마지막에 DraftResult를 돌려준다"""
+    _, fields, s, used, base, ask, parse_revision, check, build = _revise_context(r)
+
+    def write_rev(pass_no: int, again: str = ""):
+        got, usage = yield from _call_stream(s, REVISE, base + again + ask, Revision, "low", fields, pass_no)
+        used.append(usage)
+        return parse_revision(got)
+
+    yield "step", {"stage": "revise", "message": "요청하신 부분을 고치고 있어요"}
+    new, reply = yield from write_rev(1)
+    found = {}
+    if new:
+        yield "step", {"stage": "review", "message": "고친 글이 사실과 맞는지 확인하고 있어요"}
+        found = check(new)
+    problems = "\n".join(f"[{i}] " + " / ".join(d for v in c.values() for d in v) for i, c in found.items() if any(c.values()))
+    if problems and s["deadline"] - time.monotonic() > REVISE_NEEDS:
+        try:
+            yield "step", {"stage": "revise", "message": "확인할 점을 반영해 다시 고치고 있어요"}
+            better, words = yield from write_rev(2, "\n\n방금 고친 글:\n" + "\n".join(f"[{i}] {t}" for i, t in new.items())
+                                                 + f"\n\n검토에서 나온 문제(모두 고친 글을 다시 적는다):\n{problems}")
+            if better:
+                yield "step", {"stage": "review", "message": "다시 고친 글을 확인하고 있어요"}
+                found, new, reply = check(better), better, words
+        except llm.LlmError:
+            pass
+    return build(new, found, reply)
+
+
+def _prepare_draft(r: DraftRequest) -> tuple[list[forms.Field], list[str], DraftRequest | None]:
     fields = [f for f in r.fields if f.fillBy == "AI"]
     # 꼭 쓰지 않아도 되는 칸은 답이 모두 비었거나 "없음"이면 건너뛴다
     skip = [f.fieldId for f in fields if f.when != "항상"
             and all(EMPTY.fullmatch(a.answer) for a in r.answers if a.fieldId == f.fieldId)]
     fields = [f for f in fields if f.fieldId not in skip]
-    ids = {f.fieldId for f in fields}
     if not fields:
-        return DraftResult(questions=[], sections=[], review=[], skippedFields=skip, usage=_total([]))
-    req = r.model_copy(update={"fields": fields, "answers": [a for a in r.answers if a.fieldId in ids]})
-    s = graph.invoke({"req": req, "deadline": time.monotonic() + TIMEOUT, "used": []})
+        return [], skip, None
+    ids = {f.fieldId for f in fields}
+    return fields, skip, r.model_copy(update={"fields": fields, "answers": [a for a in r.answers if a.fieldId in ids]})
+
+
+def _draft_result(s: State, fields: list[forms.Field], skip: list[str]) -> DraftResult:
     return DraftResult(
         questions=s["more"],
         sections=[Section(fieldId=i, text=t) for i, t in s.get("draft", {}).items()],
@@ -418,3 +701,46 @@ def make_drafts(r: DraftRequest) -> DraftResult:
                 for i, c in s.get("review", {}).items() for k, name in CRITERIA.items()]
         + [ReviewItem(fieldId=i, criterion=MORE, passed=False, details=[_names(d, fields) for d in h]) for i, h in s.get("hints", {}).items() if h],
         skippedFields=skip, usage=_total(s["used"]))
+
+
+def make_drafts(r: DraftRequest) -> DraftResult:
+    if r.instruction:
+        return revise(r)
+    fields, skip, req = _prepare_draft(r)
+    if req is None:
+        return DraftResult(questions=[], sections=[], review=[], skippedFields=skip, usage=_total([]))
+    s = graph.invoke({"req": req, "deadline": time.monotonic() + TIMEOUT, "used": []})
+    return _draft_result(s, fields, skip)
+
+
+def make_drafts_stream(r: DraftRequest) -> Generator[tuple[str, dict], None, DraftResult]:
+    """초안 작성·검토(SSE): 단계(step)와 글자 조각(draft.delta)을 흘려보내고 마지막에 DraftResult를 돌려준다"""
+    if r.instruction:
+        return (yield from revise_stream(r))
+    fields, skip, req = _prepare_draft(r)
+    if req is None:
+        return DraftResult(questions=[], sections=[], review=[], skippedFields=skip, usage=_total([]))
+    s: State = {"req": req, "deadline": time.monotonic() + TIMEOUT, "used": []}
+
+    def apply(patch: dict) -> None:
+        if "used" in patch:
+            s["used"] = s["used"] + patch["used"]
+        s.update({k: v for k, v in patch.items() if k != "used"})
+
+    if not req.asked and any(f.fieldId not in {a.fieldId for a in req.answers if a.more} for f in req.fields):
+        yield "step", {"stage": "confirm", "message": "답을 읽고 확인할 점을 찾고 있어요"}
+    apply(confirm(s))
+    if s["more"]:
+        return _draft_result(s, fields, skip)
+
+    pass_no = 1
+    while True:
+        yield "step", {"stage": "write", "message": "초안을 쓰고 있어요" if pass_no == 1 else "확인할 점을 고쳐 다시 쓰고 있어요"}
+        apply((yield from _write_stream(s, pass_no)))
+        if not s.get("failed"):
+            yield "step", {"stage": "review", "message": "답과 대조해 검토하고 있어요" if pass_no == 1 else "다시 쓴 글을 검토하고 있어요"}
+        apply(review(s))
+        if _after_review(s) != "작성":
+            break
+        pass_no += 1
+    return _draft_result(s, fields, skip)

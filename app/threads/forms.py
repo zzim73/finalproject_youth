@@ -2,6 +2,7 @@
 import re
 import time
 import unicodedata
+from collections.abc import Generator
 from typing import Literal
 
 from pydantic import BaseModel
@@ -220,10 +221,11 @@ def _build(r: Extraction, source: str, names: dict[str, str], skipped: list[Skip
         skipped=skipped, usage=usage)
 
 
-def parse(files: list[tuple[str, bytes]]) -> ParsedForm:
-    """files: [(파일 이름, 내용)]. 읽을 수 있는 파일이 하나라도 있으면 진행한다"""
-    start, docs, names, skipped = time.monotonic(), [], {}, []
+def parse_stream(files: list[tuple[str, bytes]]) -> Generator[tuple[str, dict], None, ParsedForm]:
+    """양식 읽기를 진행 단계(step)와 함께 흘려보내고 마지막에 ParsedForm을 돌려준다"""
+    start, docs, names, skipped, total = time.monotonic(), [], {}, [], len(files)
     for i, (name, data) in enumerate(files, 1):
+        yield "step", {"stage": "extract", "message": f"파일에서 글자를 꺼내고 있어요 ({i}/{total})", "current": i, "total": total}
         try:
             text = extract.view(extract.read(name, data))
             # 파일 이름에 사람 이름이 들어 있을 수 있어 AI에는 번호로 바꿔 보낸다
@@ -240,5 +242,17 @@ def parse(files: list[tuple[str, bytes]]) -> ParsedForm:
     left = TIMEOUT - (time.monotonic() - start)
     if left < LLM_NEEDS:
         raise extract.FormError("INVALID_INPUT", "파일을 읽는 데 너무 오래 걸려요. PDF 대신 한글 파일로 올리거나 파일 수를 줄여 주세요.")
+    yield "step", {"stage": "analyze", "message": "서류와 작성할 칸을 정리하고 있어요"}
     result, usage = llm.ask(PROMPT, source, Extraction, "medium", left)
+    yield "step", {"stage": "verify", "message": "원문에서 근거를 확인하고 있어요"}
     return _build(result, llm.mask(source), names, skipped, usage)
+
+
+def parse(files: list[tuple[str, bytes]]) -> ParsedForm:
+    """files: [(파일 이름, 내용)]. 읽을 수 있는 파일이 하나라도 있으면 진행한다"""
+    gen = parse_stream(files)
+    try:
+        while True:
+            next(gen)
+    except StopIteration as e:
+        return e.value

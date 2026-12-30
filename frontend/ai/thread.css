@@ -1,9 +1,10 @@
-/* 문서 작성 스레드. 나중에 채팅 옆 패널로 옮기려고 #thread 안에만 적용한다. 색과 말풍선은 채팅 화면(chat.css)과 맞춘다 */
+/* 문서 작성 스레드. 색과 모양은 채팅 화면(chat.css)과 맞춘다. 채팅 옆 패널(480px)에 그대로 들어가는 크기다. 창이 넓어도 더 커지지 않는다 */
 body { margin: 0; background: #eef2fd; }
-#thread { box-sizing: border-box; max-width: 480px; min-height: 100vh; margin: 0 auto; padding: 20px; background: #fff; color: #333; font: 15px/1.6 'Noto Sans KR', sans-serif; overflow-wrap: anywhere; word-break: keep-all; }
-#thread h1 { margin: 0; font-size: 18px; font-weight: 500; }
-#thread h1 + .error + .msg { margin-top: 14px; }
-#thread h2 { margin: 28px 0 10px; font-size: 15px; font-weight: 500; }
+
+#thread { box-sizing: border-box; display: flex; flex-direction: column; max-width: 480px; min-height: 100dvh; margin: 0 auto; padding: 0 16px; background: #fff; color: #333; font: 15px/1.7 'Noto Sans KR', sans-serif; overflow-wrap: anywhere; word-break: keep-all; }
+#thread > div:last-child { flex: 1; display: flex; flex-direction: column; }
+#thread h1 { margin: 0; font-size: 17px; font-weight: 500; letter-spacing: -.5px; }
+#thread h2 { margin: 24px 0 8px; font-size: 15px; font-weight: 500; }
 #thread p { margin: 0; }
 #thread b { font-weight: 500; }
 #thread ul, #thread ol { margin: 6px 0 0; padding-left: 20px; }
@@ -11,65 +12,112 @@ body { margin: 0; background: #eef2fd; }
 #thread .sub { color: #666; font-size: 13px; }
 #thread .warn { color: #8a5200; font-size: 13px; }
 #thread :focus-visible { outline: 2px solid #1f3fc4; outline-offset: 2px; }
-#thread [hidden] { display: none; }
-#thread .error { margin: 0 0 12px; padding: 12px 14px; border-radius: 10px; background: #fdecec; color: #a12626; }
+#thread [hidden] { display: none !important; }
+#thread .error { margin: 12px 0; padding: 12px 16px; border-radius: 12px; background: #fdecec; color: #a12626; }
 #thread .error a { color: inherit; font-weight: 700; }
 #thread .error:empty { display: none; }
+#thread .home { display: block; padding-top: 12px; text-decoration: none; }
 
-#thread button { padding: 9px 16px; border: 1px solid #4066e1; border-radius: 10px; background: #4066e1; color: #fff; font: inherit; font-size: 14px; cursor: pointer; }
-#thread button:hover { background: #395cca; }
+#thread button { padding: 9px 18px; border: 1px solid #4066e1; border-radius: 10px; background: #4066e1; color: #fff; font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; }
+#thread button:hover:enabled { background: #395cca; }
 #thread button:disabled { opacity: .5; cursor: default; }
 #thread button.ghost, #thread .chip, #thread .copy button { border-color: #d5ddf8; background: #fff; color: #395cca; }
-#thread button.ghost:hover, #thread .chip:hover, #thread .copy button:hover { background: #eef2fd; }
+#thread button.ghost:hover:enabled, #thread .chip:hover:enabled, #thread .copy button:hover:enabled { border-color: #4066e1; background: #eef2fd; }
+#thread button.plain { padding: 9px 10px; border-color: transparent; background: none; color: #666; font-weight: 400; }
+#thread button.plain:hover:enabled { color: #395cca; }
 
-#thread .tag { display: inline-block; padding: 1px 8px; border-radius: 6px; background: #eef2fd; color: #395cca; font-size: 12px; font-weight: 400; }
+#thread .tag { display: inline-block; padding: 2px 9px; border-radius: 6px; background: #eef2fd; color: #395cca; font-size: 12px; font-weight: 500; letter-spacing: 0; vertical-align: 2px; }
 #thread .tag.done { background: #e8f8f0; color: #12693f; }
 #thread .tag.check { background: #fff4e0; color: #8a5200; }
 
+/* 첫 화면 */
+#thread .hero { padding: 32px 0 8px; text-align: center; }
+#thread .hero img { width: 84px; }
+#thread .hero h1 { margin: 10px 0 4px; font-size: 22px; letter-spacing: -1px; }
+#thread .hero em { color: #4066e1; font-style: normal; }
+#thread .hero p { color: #666; }
+#thread .opens { display: grid; gap: 8px; }
+#thread .open, #thread .doc { display: flex; align-items: center; gap: 12px; }
+#thread .open b { flex: 1; }
+#thread .open button { flex: none; }
+#thread .open > i, #thread .doc > i { flex: none; width: 38px; border-radius: 10px; background: #eef2fd; color: #4066e1; font-size: 18px; line-height: 38px; text-align: center; }
+#thread .doc b { display: block; }
+#thread .doc .sub { margin-left: 8px; }
+#thread .rows .doc + .doc { margin-top: 8px; }
+
 /* 제목과 단계 표시. 스크롤해도 위에 남는다 */
-#thread header { position: sticky; top: 0; z-index: 1; margin: 8px -20px 18px; padding: 10px 20px; border-bottom: 1px solid #e6e9f2; background: #fff; }
-#thread .steps { display: flex; gap: 6px; margin-top: 10px; }
-#thread .steps button { flex: 1; padding: 6px 0; border: 0; border-bottom: 3px solid #e6e9f2; border-radius: 0; background: none; color: #666; font-size: 13px; }
-#thread .steps button:hover { color: #395cca; }
-#thread .steps .done { border-color: #1fb36b; color: #12693f; }
-#thread .steps .done::before { content: '✓ '; }
-#thread .steps .left { border-color: #d9940f; color: #8a5200; }
-#thread .steps span { display: block; font-size: 11px; line-height: 1.3; }
-#thread .steps [aria-current] { border-color: #4066e1; color: #395cca; font-weight: 500; }
+#thread header { position: sticky; top: 0; z-index: 1; margin-bottom: 16px; padding: 10px 0; border-bottom: 1px solid #e6e9f2; background: #fff; }
+#thread .kind { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #666; font-size: 12px; }
+#thread header h1 { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#thread .steps { display: flex; align-items: center; gap: 2px; margin-top: 6px; font-size: 12px; white-space: nowrap; }
+#thread .steps button, #thread .steps > span { display: inline-flex; align-items: center; gap: 3px; padding: 8px 2px; border: 0; border-radius: 6px; background: none; color: #666; font-size: inherit; font-weight: 400; }
+#thread .steps button:hover:enabled { background: #eef2fd; }
+#thread .steps .bi-chevron-right { color: #b5bacb; font-size: 10px; }
+#thread .steps .done { color: #17804b; }
+#thread .steps .left { color: #8a5200; }
+#thread .steps [aria-current] { color: #395cca; font-weight: 500; }
 
 /* 말풍선 */
-#thread .step { scroll-margin-top: 110px; outline: none; }
-#thread .msg { display: flex; gap: 10px; margin-bottom: 18px; }
-#thread .avatar { flex: none; width: 34px; height: 34px; border-radius: 50%; overflow: hidden; background: #eef2fd; }
-#thread .avatar img { width: 100%; }
+#thread .step { scroll-margin-top: 130px; outline: none; }
+#thread .msg { display: flex; gap: 8px; margin-bottom: 14px; }
+#thread .avatar { flex: none; width: 32px; height: 32px; border-radius: 50%; overflow: hidden; background: #eef2fd; }
+#thread .avatar img { display: block; width: 100%; }
 #thread .talk { flex: 1; min-width: 0; }
-#thread .bubble { width: fit-content; padding: 10px 14px; border-radius: 4px 14px 14px 14px; background: #f4f5f7; }
-#thread .user { justify-content: flex-end; margin-bottom: 10px; }
+#thread .talk > * + * { margin-top: 8px; }
+#thread .bubble { width: fit-content; max-width: 100%; box-sizing: border-box; padding: 9px 13px; border-radius: 4px 14px 14px 14px; background: #f4f5f7; font-size: 14px; }
+#thread .bubble .where { display: block; color: #395cca; font-size: 12px; font-weight: 500; }
+#thread .bubble .example { display: block; margin-top: 4px; }
+#thread .user { padding-left: 40px; }
 #thread .user .talk { display: flex; flex-direction: column; align-items: flex-end; }
-#thread .user .bubble { padding: 7px 14px; border-radius: 14px 4px 14px 14px; background: #4066e1; color: #fff; font-size: 14px; }
-#thread .user .talk > * + * { margin-top: 2px; }
-#thread .user .back, #thread .user details > summary { padding: 2px 4px; border: 0; background: none; color: #395cca; font-size: 13px; text-align: right; }
-#thread .user .back:hover { text-decoration: underline; }
+#thread .user .bubble { border-radius: 14px 4px 14px 14px; background: #4066e1; color: #fff; white-space: pre-wrap; }
+#thread .user .talk > * + * { margin-top: 3px; }
+#thread .back, #thread .user details > summary { display: inline-flex; align-items: center; min-height: 44px; padding: 10px 6px; border: 0; background: none; color: #395cca; font-size: 13px; font-weight: 400; text-align: right; }
+#thread .back:hover:enabled { background: none; text-decoration: underline; }
+#thread .user .talk > .back { margin: -6px -6px -8px 0; }
 #thread .user details[open] { width: 100%; }
 
 /* 말풍선 아래의 카드 */
-#thread .card { display: block; box-sizing: border-box; width: 100%; margin: 0; padding: 12px 14px; border: 1px solid #e6e9f2; border-radius: 12px; background: #fff; color: inherit; font-size: 14px; text-decoration: none; }
-#thread .card + .card { margin-top: 8px; }
-#thread a.card:hover { border-color: #4066e1; }
-#thread a.card b { display: block; }
-#thread a.card .sub { margin-left: 6px; }
-#thread .open { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-#thread .open button { flex: none; }
-#thread dl.card { display: grid; grid-template-columns: 64px 1fr; gap: 4px 10px; }
+#thread .card { box-sizing: border-box; width: 100%; padding: 12px 14px; border: 1px solid #e6e9f2; border-radius: 12px; background: #fff; color: inherit; font-size: 13.5px; text-decoration: none; }
+#thread a.card:hover, #thread .open:hover { border-color: #4066e1; }
+#thread dl.card { display: grid; grid-template-columns: 72px 1fr; gap: 6px 10px; }
 #thread dt { color: #666; }
 #thread dd { margin: 0; }
 #thread .group { margin-top: 14px; color: #395cca; font-size: 13px; font-weight: 500; }
 #thread .card > .group:first-child { margin-top: 0; }
 #thread .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-#thread .chip { padding: 6px 13px; border-radius: 18px; }
+#thread .chip { min-height: 44px; padding: 9px 14px; border-radius: 22px; }
 #thread .chip[aria-pressed=true] { border-color: #4066e1; background: #4066e1; color: #fff; }
+#thread .chip.quiet { padding-inline: 10px; border-color: transparent; color: #666; font-weight: 400; }
+#thread .origin { border: 0; border-left: 3px solid #4066e1; border-radius: 6px; background: #f8f9fc; }
+#thread .cardhead { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; color: #395cca; font-size: 13px; font-weight: 500; }
+#thread .cardhead .tag { margin-left: auto; }
+/* 양식 항목 */
+#thread .parsed ul { margin: 0; padding: 0; list-style: none; }
+#thread .parsed li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0; padding: 4px 0; }
+#thread .parsed .src { flex: none; padding: 1px 8px; border-radius: 5px; background: #f1f2f6; color: #666; font-size: 12px; }
+#thread .parsed .src.pf { background: #e8f8f0; color: #12693f; }
+#thread .parsed .src.ask { background: #fff4e0; color: #8a5200; }
+#thread .parsed .src.ai { background: #eef2fd; color: #395cca; }
+#thread .parsed > button { width: 100%; margin-top: 10px; }
+/* 채운 정보 */
+#thread .boxes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 160px), 1fr)); gap: 8px; }
+#thread .boxes .sub { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+#thread .boxes em { color: #395cca; font-style: normal; }
+#thread .boxes .back { margin: -10px -6px -10px auto; font-size: 12px; }
+#thread .in { padding: 7px 11px; border: 1px solid #e3e7f1; border-radius: 8px; background: #fafbfd; }
+#thread .in.empty { color: #666; }
 
-#thread .talk > * + * { margin-top: 8px; }
+/* 파일 올리기 */
+#thread .drop { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 20px 16px; border: 1.5px dashed #b9c7f5; border-radius: 12px; background: #fbfcff; text-align: center; cursor: pointer; }
+#thread .drop:hover, #thread .drop.over { border-color: #4066e1; background: #eef2fd; }
+#thread .drop > i { color: #4066e1; font-size: 30px; line-height: 1.2; }
+#thread .drop input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+#thread .drop:focus-within { outline: 2px solid #1f3fc4; outline-offset: 2px; }
+#thread .files { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; padding: 0; list-style: none; }
+#thread .files li { display: flex; align-items: center; gap: 10px; margin: 0; padding: 8px 14px 8px 8px; border: 1px solid #e6e9f2; border-radius: 12px; background: #fff; font-size: 13px; font-weight: 500; }
+#thread .files i { flex: none; width: 32px; border-radius: 8px; background: #e8f0ff; color: #2b6fd6; font-size: 16px; line-height: 32px; text-align: center; }
+#thread form.card button { width: 100%; margin-top: 12px; padding: 12px; }
+#thread .user form.card { margin-top: 8px; }
 
 /* 접는 상자 */
 #thread summary { cursor: pointer; }
@@ -79,7 +127,7 @@ body { margin: 0; background: #eef2fd; }
 #thread details.card[open] > summary { margin-bottom: 8px; }
 #thread details.card > .card { margin-top: 8px; }
 #thread .docs { padding-left: 0; list-style: none; }
-#thread .docs li { padding: 5px 0; border-bottom: 1px dashed #e6e9f2; }
+#thread .docs li { padding: 6px 0; border-bottom: 1px dashed #e6e9f2; }
 #thread .docs li:last-child { border: 0; }
 #thread .docs details > div { padding-left: 16px; }
 #thread .row { margin-top: 8px; padding-top: 8px; border-top: 1px dashed #e6e9f2; }
@@ -87,32 +135,94 @@ body { margin: 0; background: #eef2fd; }
 #thread .row p b { display: block; color: #333; }
 
 /* 적는 칸 */
-#thread .value { display: block; margin-top: 10px; }
-#thread .value input, #thread .value textarea { display: block; box-sizing: border-box; width: 100%; margin-top: 4px; padding: 8px 10px; border: 1px solid #c3cce8; border-radius: 8px; background: #fff; color: inherit; font: inherit; font-size: 14px; }
+#thread .value { display: block; margin-top: 12px; }
+#thread .value input, #thread .value textarea { display: block; box-sizing: border-box; width: 100%; margin-top: 4px; padding: 10px 12px; border: 1px solid #7f8bb0; border-radius: 10px; background: #fff; color: inherit; font: inherit; }
 #thread .value textarea { field-sizing: content; min-height: 4em; resize: vertical; }
 #thread .value .example { display: block; }
 #thread .confirm { padding-top: 10px; border-top: 1px dashed #e6e9f2; }
 #thread .confirm .chips { margin-top: 6px; }
-#thread form.card input { display: block; width: 100%; margin: 10px 0; font: inherit; font-size: 13px; }
-#thread .user form.card { margin-top: 8px; }
 
 /* 초안 */
 #thread .draftbox { padding: 0; overflow: hidden; }
-#thread .head2 { display: flex; justify-content: space-between; padding: 8px 14px; background: #eef2fd; color: #395cca; font-weight: 500; }
-#thread .head2 .tag { background: #fff; }
-#thread .sec { margin: 0; padding: 12px 14px; }
+#thread .draftbox > .cardhead { margin: 0; padding: 9px 14px; background: #eef2fd; }
+#thread .draftbox > .cardhead .tag { background: #fff; }
+#thread .step .msg { scroll-margin: 140px 0 200px; } /* 위아래에 붙어 있는 줄에 가리지 않게 */
+#thread .sec.fresh, #thread .sec.live { background: #f8f9fe; box-shadow: inset 3px 0 #4066e1; }
+#thread .draftbox .tag.live { background: #fff4e0; color: #8a5200; }
+#thread .live-text { padding: 5px 0; color: #333; font: 14px/1.7 'Noto Sans KR', sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; word-break: keep-all; }
+#thread .sec h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 0 2px; color: #395cca; font-size: 13px; font-weight: 500; }
+#thread .sec h3 .sub, #thread .sec h3 .warn { font-size: 12px; font-weight: 400; }
+#thread .sec h3 .quick { margin-left: auto; min-height: 32px; padding: 3px 9px; border-radius: 7px; font-size: 12px; }
+#thread .diffbox { margin: 6px 0 8px; padding: 9px 11px; border: 1px solid #d5ddf8; border-radius: 8px; background: #fff; font-size: 13px; line-height: 1.65; }
+#thread .diffhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; color: #555; font-size: 12px; }
+#thread .diffbody { white-space: pre-wrap; overflow-wrap: anywhere; word-break: keep-all; }
+#thread .diffbody del { padding: 0 2px; border-radius: 3px; background: #fdecec; color: #a12626; text-decoration: line-through; }
+#thread .diffbody ins { padding: 0 2px; border-radius: 3px; background: #e3f5eb; color: #12693f; text-decoration: none; font-weight: 500; }
+
+/* 진행 바와 단계 표시 */
+#thread .prog { padding: 11px 13px; border: 1px solid #d5ddf8; border-radius: 12px; background: #f8faff; }
+#thread .prog-top { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 500; color: #2b459e; }
+#thread .prog-msg { flex: 1; min-width: 0; }
+#thread .prog-time { flex: none; color: #666; font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+#thread .spin { flex: none; width: 15px; height: 15px; border: 2px solid #c9d5fb; border-top-color: #4066e1; border-radius: 50%; animation: spin .8s linear infinite; }
+#thread .pbar { height: 6px; margin: 9px 0 8px; border-radius: 999px; background: #e3e9fc; overflow: hidden; }
+#thread .pfill { position: relative; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #4066e1, #6b8cff); transition: width .35s ease; }
+#thread .pfill::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .45), transparent); animation: shimmer 1.4s ease-in-out infinite; }
+#thread .psteps { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 0; padding: 0; list-style: none; font-size: 12px; color: #757575; }
+#thread .psteps li { display: inline-flex; align-items: center; gap: 4px; margin: 0; }
+#thread .psteps li.done { color: #17804b; }
+#thread .psteps li.now { color: #395cca; font-weight: 500; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes shimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+#thread .sec { margin: 0; padding: 10px 14px; }
+/* 문서처럼 보이는 글 상자. 뒤에 깐 글과 글자 모양이 똑같아야 줄이 맞는다 */
+#thread .paper { display: grid; margin: 0 -8px; }
+#thread .paper > * { grid-area: 1 / 1; box-sizing: border-box; width: 100%; min-width: 0; margin: 0; padding: 5px 8px; border: 1px solid transparent; border-radius: 8px; font: 14px/1.7 'Noto Sans KR', sans-serif; letter-spacing: 0; white-space: pre-wrap; overflow-wrap: anywhere; word-break: keep-all; }
+#thread .back-text { color: transparent; }
+#thread .back-text mark { border-radius: 3px; background: #ffeb9c; color: transparent; }
+#thread .paper textarea { overflow: hidden; background: none; color: #333; resize: none; cursor: text; }
+#thread .paper textarea:hover:not(:read-only) { border-color: #d5ddf8; }
+#thread .paper textarea:focus { border-color: #4066e1; outline: 2px solid #d5ddf8; outline-offset: 0; }
+#thread .review { padding: 9px 14px; border-top: 1px solid #e6e9f2; background: #fafbff; }
+#thread .reviewhead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: #555; font-size: 13px; }
+#thread .reviewhead b { color: #17804b; }
+#thread .reviewhead b.check, #thread .review li.check i { color: #8a5200; }
+#thread .reviewhead .sub { margin-left: auto; font-size: 12px; }
+#thread .review ul { margin: 4px 0 0; padding: 0; list-style: none; }
+#thread .review li { display: flex; gap: 7px; margin: 0; padding: 2px 0; color: #555; font-size: 13px; }
+#thread .review li i { color: #1a8f54; }
+#thread .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 9px 14px; border-top: 1px solid #e6e9f2; }
+#thread .foot button { padding: 6px 13px; border-radius: 8px; font-size: 13px; }
+#thread .foot .sub { font-size: 12px; }
 #thread .sec + .sec { border-top: 1px dashed #e6e9f2; }
 #thread .draft { margin: 0; white-space: pre-wrap; }
-#thread .gaps { margin: 6px 0; padding: 8px 12px; border-radius: 8px; background: #fff4c2; font-size: 13px; }
+#thread .gaps { margin: 6px 0; padding: 10px 14px; border-radius: 10px; background: #fff4c2; font-size: 13px; }
 #thread .waiting::after { content: '…'; animation: wait 1.2s step-end infinite; }
 @keyframes wait { 50% { opacity: 0; } }
 
 /* 옮겨 적기 */
 #thread .copy { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 8px 0; }
-#thread .copy button { flex: none; padding: 4px 12px; font-size: 13px; }
+#thread .copy button { flex: none; min-height: 44px; padding: 8px 14px; font-size: 13px; }
+#thread .card > div + button { margin-top: 12px; }
+#thread .card ol .back { margin: -10px 0; padding: 10px 4px; }
 
-#thread .notice { margin: 24px 0; text-align: center; font-size: 12px; }
-#thread .save { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 -20px -20px; padding: 10px 20px; border-top: 1px solid #e6e9f2; background: #fff; }
-#thread .save > .sub { flex: 1; font-size: 12px; }
-#thread .save > .error { flex: 0 0 100%; box-sizing: border-box; margin: 0; padding: 8px 12px; font-size: 13px; }
-@media (prefers-reduced-motion: reduce) { #thread .waiting::after { animation: none; } }
+/* 아래에 붙어 있는 줄: 저장 상태, 다음, 입력창 */
+#thread .save { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: auto; padding: 12px 0 10px; background: #fff; box-shadow: 0 -14px 14px #fff; }
+#thread .save > .sub { flex: 1; }
+#thread .save > .error { flex: 0 0 100%; box-sizing: border-box; margin: 0; padding: 10px 14px; font-size: 13px; }
+#thread .composer { flex: 0 0 100%; }
+#thread .composer .where { padding: 0 4px 5px; color: #666; font-size: 12px; }
+#thread .composer .where.secret { color: #12693f; }
+#thread .composer .where:empty { display: none; }
+#thread .composer .where i { margin-right: 5px; }
+#thread .type { display: flex; align-items: flex-end; gap: 10px; padding: 6px 6px 6px 16px; border: 1.5px solid #4066e1; border-radius: 14px; background: #fff; }
+#thread .type:has(:disabled:not(button)) { border-color: #e6e9f2; background: #f6f7fb; }
+#thread .type:focus-within { box-shadow: 0 0 0 3px #d5ddf8; }
+#thread .type textarea { flex: 1; min-width: 0; box-sizing: border-box; max-height: 160px; padding: 8px 0; border: 0; outline: 0; background: none; color: #333; font: inherit; font-size: 16px; line-height: 1.6; field-sizing: content; resize: none; }
+#thread .type textarea::placeholder { color: #757575; font-size: 15px; }
+#thread .type button { flex: none; width: 40px; height: 40px; padding: 0; border-radius: 10px; font-size: 17px; }
+#thread .type button:disabled { opacity: 1; border-color: #b1bdf0; background: #b1bdf0; }
+#thread .notice { flex: 0 0 100%; color: #757575; font-size: 12px; text-align: center; }
+@media (max-height: 600px) { #thread .save .notice { display: none; } }
+
+@media (prefers-reduced-motion: reduce) { #thread .waiting::after, #thread .spin, #thread .pfill::after { animation: none; } }

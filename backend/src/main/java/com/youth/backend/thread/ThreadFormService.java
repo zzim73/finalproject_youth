@@ -3,6 +3,7 @@ package com.youth.backend.thread;
 import com.youth.backend.common.ApiException;
 import com.youth.backend.common.ErrorCode;
 import com.youth.backend.thread.ThreadAiClient.Upload;
+import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -19,6 +20,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -66,11 +68,38 @@ public class ThreadFormService {
         }
     }
 
+    /** 양식 읽기(SSE). 진행 단계를 흘려보내고, 화면을 닫아도 끝까지 읽어 DB에 저장한다 */
+    void uploadStream(Long userId, Long threadId, List<MultipartFile> files, HttpServletResponse screen) {
+        var sse = new ThreadSse.Writer(screen, json);
+        try {
+            requireMine(userId, threadId);
+            List<Upload> uploads = check(files);
+            if (!running.add(threadId)) throw new ApiException(ErrorCode.ALREADY_RUNNING);
+            try {
+                String saved = keep(threadId, uploads);
+                sse.start();
+                ObjectNode form = ai.parseFormsStream(uploads, sse::send);
+                sse.send("step", Map.of("stage", "save", "message", "결과를 저장하고 있어요"));
+                var names = form.putArray("files");
+                uploads.forEach(f -> names.add(f.name()));
+                tx.executeWithoutResult(s -> replace(userId, threadId, json.writeValueAsString(form), saved));
+                sse.send("done", form);
+            } finally {
+                running.remove(threadId);
+            }
+        } catch (ApiException e) {
+            sse.error(e.code, e.getMessage());
+        } catch (RuntimeException e) {
+            log.error("양식 읽기 스트림 실패: {}", e.getClass().getSimpleName());
+            sse.error(ErrorCode.INTERNAL_ERROR, ErrorCode.INTERNAL_ERROR.message);
+        }
+    }
+
     /** 새 양식은 칸 번호가 새로 매겨지므로, 예전 양식과 거기에 적은 답, 초안을 함께 비운다 */
     private void replace(Long userId, Long threadId, String form, String saved) {
         threads.lockUser(userId); // 답을 저장하는 중이면 끝난 뒤에 바꾼다
         DocThread thread = requireMine(userId, threadId);
-        docs.deleteTypes(threadId, List.of(ThreadDoc.FORM, ThreadDoc.ANSWERS, ThreadDoc.DRAFT));
+        docs.deleteTypes(threadId, List.of(ThreadDoc.FORM, ThreadDoc.ANSWERS, ThreadDoc.DRAFT, ThreadDoc.CHAT));
         docs.save(new ThreadDoc(threadId, ThreadDoc.FORM, 1, form, saved));
         thread.touch();
         threads.save(thread);
