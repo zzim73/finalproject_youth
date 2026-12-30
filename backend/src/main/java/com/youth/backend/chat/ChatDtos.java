@@ -18,11 +18,29 @@ class ChatDtos {
                    @NotNull(message = "할 말을 적어 주세요.") String content) {
     }
 
-    /** 화면 → Spring, 그대로 Python의 검색으로도 간다. 마지막 말이 이번 질문 */
-    record ChatRequest(@NotEmpty(message = "할 말을 적어 주세요.") @Size(max = 20, message = "최근 20개까지 보낼 수 있어요.") List<@NotNull(message = "할 말을 적어 주세요.") @Valid Message> messages) {
+    /** 프로필에 없는 가족·집 조건. 화면에서 그 대화에만 고른 값이고 저장하지 않는다. null은 "모름" */
+    record Household(@Pattern(regexp = "50% 이하|50% 초과 100% 이하|100% 초과 150% 이하|150% 초과", message = "가구 소득을 목록에서 골라 주세요.") String medianIncome,
+                     Boolean homeless, Boolean hasChildren) {
+    }
+
+    /** 화면 → Spring. 마지막 말이 이번 질문. profile은 '다른 조건으로 확인하기'로 바꾼 프로필이고, 없으면 저장된 내 프로필로 답한다 */
+    record ChatRequest(@NotEmpty(message = "할 말을 적어 주세요.") @Size(max = 20, message = "최근 20개까지 보낼 수 있어요.") List<@NotNull(message = "할 말을 적어 주세요.") @Valid Message> messages,
+                       @Valid ProfileDto profile, @Valid Household household) {
+    }
+
+    /** 첫 화면에 보여 줄 질문 하나 */
+    record Starter(String label, String question) {
+    }
+
+    /** 첫 화면. questions가 비었거나 셋보다 적으면 화면이 나이대 질문으로 채운다. thirties는 30대 질문을 먼저 보여 줄지, 생일을 모르면 false */
+    record StartersResponse(List<Starter> questions, boolean thirties) {
+    }
+
+    /** Spring → Python의 검색. 검색에는 말만 있으면 되어 내 정보는 보내지 않는다 */
+    record SearchRequest(List<Message> messages) {
     }
 
     /** Spring → Python의 답변. hits는 검색이 준 것을 그대로 돌려준다. 이름·이메일은 답하는 데 필요 없어서 안 보낸다 */
-    record AnswerRequest(List<Message> messages, ProfileDto profile, JsonNode hits, List<Eligibility> verdicts) {
+    record AnswerRequest(List<Message> messages, ProfileDto profile, Household household, JsonNode hits, List<Eligibility> verdicts) {
     }
 }

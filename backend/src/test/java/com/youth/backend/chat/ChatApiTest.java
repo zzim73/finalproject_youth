@@ -28,9 +28,14 @@ import java.util.List;
 import java.util.concurrent.Executors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -41,6 +46,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class ChatApiTest {
     static final long USER_ID = 7;
     static final String QUESTION = "{\"messages\":[{\"role\":\"user\",\"content\":\"월세 지원 돼?\"}]}";
+    static final String STARTERS = "{\"starters\":["
+            + starter("월세", "주거", "s:1", "\"2026-12-31\"") + "," + starter("면접", "일자리", "s:2", "\"2026-12-31\"") + ","
+            + starter("전세", "주거", "s:3", "null") + "," + starter("교통", "금융·복지", "s:4", "null") + ","
+            + starter("문화", "문화", "s:5", "null") + "," + starter("교육", "교육·훈련", "s:6", "null") + "]}";
     static final HttpServer python = fakePython();
     static volatile String mode, gotKey, gotAnswerBody;
 
@@ -53,6 +62,10 @@ class ChatApiTest {
         r.add("ai.url", () -> "http://localhost:" + python.getAddress().getPort());
     }
 
+    static String starter(String label, String interest, String id, String end) {
+        return "{\"label\":\"%s\",\"question\":\"%s 질문\",\"interest\":\"%s\",\"item_ids\":[\"%s\"],\"apply_end\":%s}".formatted(label, label, interest, id, end);
+    }
+
     static HttpServer fakePython() {
         try {
             HttpServer s = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
@@ -60,11 +73,13 @@ class ChatApiTest {
             s.createContext("/internal/ai/chat/", x -> {
                 String body = new String(x.getRequestBody().readAllBytes(), "UTF-8");
                 gotKey = x.getRequestHeaders().getFirst("X-Internal-Key");
+                boolean first = x.getRequestURI().getPath().endsWith("/starters");
                 boolean search = x.getRequestURI().getPath().endsWith("/search");
-                if (!search) gotAnswerBody = body;
+                if (!search) gotAnswerBody = body; // 첫 화면 질문도 여기 남겨 내 정보가 안 갔는지 본다
                 if ("느림".equals(mode)) try { Thread.sleep(2500); } catch (InterruptedException ignored) { }
                 boolean broken = "고장".equals(mode);
                 String reply = broken ? "{\"detail\":{\"code\":\"AI_FAILED\",\"message\":\"공고 검색을 준비하지 못했어요\"}}"
+                        : first ? STARTERS
                         : search ? "{\"hits\":[{\"doc_id\":\"d1\",\"item_ids\":[\"policy:1\",\"policy:2\"],\"title\":\"월세 지원\"}]}"
                         : "{\"reply\":\"나이가 안 맞아요[1]\",\"sources\":[{\"number\":1,\"title\":\"월세 지원\",\"url\":null}]}";
                 x.getResponseHeaders().set("Content-Type", "application/json");
@@ -108,6 +123,37 @@ class ChatApiTest {
         // Python(app/rag/schemas.py)이 읽는 이름과 값 그대로여야 한다
         assertThat(gotAnswerBody).contains("월세 지원 돼?", "\"birthDate\":\"1990-01-02\"", "\"regionGu\":\"마포구\"", "\"doc_id\":\"d1\"",
                 "\"itemId\":\"policy:1\"", "\"result\":\"미충족\"");
+    }
+
+    @Test
+    void 바꾼_조건은_판정과_답변에만_쓰고_저장하지_않음() throws Exception {
+        ProfileDto other = new ProfileDto(null, null, "부산", null, "기혼", null, null, null, null, null, null, null, null, null, null, null);
+        when(eligibility.judge(List.of("policy:1", "policy:2"), other)).thenReturn(List.of(new Eligibility("policy:1", ConditionResult.MET, List.of())));
+        String body = QUESTION.substring(0, QUESTION.length() - 1) + ",\"profile\":{\"regionSido\":\"부산\",\"maritalStatus\":\"기혼\"},\"household\":{\"medianIncome\":\"50% 이하\",\"homeless\":true}}";
+        ask(body).andExpect(status().isOk());
+
+        assertThat(gotAnswerBody).contains("\"regionSido\":\"부산\"", "\"medianIncome\":\"50% 이하\"", "\"homeless\":true", "\"result\":\"충족\"").doesNotContain("마포구");
+        verify(profiles, never()).save(any(), any());
+        ask(body.replace("부산", "없는 곳")).andExpect(status().isBadRequest());
+        ask(body.replace("50% 이하", "아무 말")).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void 첫_화면_질문은_안_맞는_것을_빼고_관심_분야부터_서로_다른_분야로_셋() throws Exception {
+        var me = authentication(UsernamePasswordAuthenticationToken.authenticated(USER_ID, null, List.of()));
+        ProfileDto p = new ProfileDto(LocalDate.now().minusYears(30), null, "서울", null, null, null, null, null, null, null, null, null, null, null, List.of("문화"), false);
+        when(profiles.get(USER_ID)).thenReturn(p);
+        when(eligibility.judge(List.of("s:1", "s:2", "s:3", "s:4", "s:5", "s:6"), p)).thenReturn(List.of(
+                new Eligibility("s:1", ConditionResult.MET, List.of()), new Eligibility("s:3", ConditionResult.MET, List.of()),
+                new Eligibility("s:4", ConditionResult.MET, List.of()), new Eligibility("s:5", ConditionResult.NEEDS_CHECK, List.of()),
+                new Eligibility("s:2", ConditionResult.NOT_MET, List.of()))); // s:6은 DB에 없음
+        mvc.perform(get("/api/chat/starters").with(me)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.questions[*].label").value(contains("문화", "월세", "교통"))).andExpect(jsonPath("$.thirties").value(true));
+        assertThat(gotAnswerBody).isEqualTo("{}"); // Python에는 내 정보를 보내지 않는다
+
+        when(profiles.get(USER_ID)).thenReturn(new ProfileDto(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null));
+        mvc.perform(get("/api/chat/starters").with(me)).andExpect(jsonPath("$.questions").isEmpty()).andExpect(jsonPath("$.thirties").value(false));
+        mvc.perform(get("/api/chat/starters")).andExpect(status().isUnauthorized());
     }
 
     @Test

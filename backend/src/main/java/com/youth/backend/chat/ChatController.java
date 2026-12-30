@@ -1,8 +1,10 @@
 package com.youth.backend.chat;
 
 import com.youth.backend.chat.ChatDtos.ChatRequest;
+import com.youth.backend.chat.ChatDtos.StartersResponse;
 import jakarta.validation.Valid;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
@@ -15,6 +17,12 @@ public class ChatController {
 
     ChatController(ChatService chat) {
         this.chat = chat;
+    }
+
+    /** 첫 화면에 보여 줄, 내 조건에 맞는 질문 */
+    @GetMapping("/api/chat/starters")
+    StartersResponse starters(@AuthenticationPrincipal Long userId) {
+        return chat.starters(userId);
     }
 
     @PostMapping("/api/chat")

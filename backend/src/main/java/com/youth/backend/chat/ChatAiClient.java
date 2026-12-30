@@ -1,7 +1,7 @@
 package com.youth.backend.chat;
 
 import com.youth.backend.chat.ChatDtos.AnswerRequest;
-import com.youth.backend.chat.ChatDtos.ChatRequest;
+import com.youth.backend.chat.ChatDtos.SearchRequest;
 import com.youth.backend.common.ApiException;
 import com.youth.backend.common.ErrorCode;
 import org.slf4j.Logger;
@@ -20,6 +20,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.net.SocketTimeoutException;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 
 /** Python에 공고 검색과 답변을 부탁하는 심부름꾼. 비서(AiClient)와 달리 답을 한 번에 받는다 */
 @Component
@@ -37,13 +38,18 @@ class ChatAiClient {
     }
 
     /** 찾은 공고 목록 */
-    JsonNode search(ChatRequest request) {
+    JsonNode search(SearchRequest request) {
         return call("공고 검색", "/internal/ai/chat/search", request, "hits").path("hits");
     }
 
     /** 답과 출처 */
     JsonNode answer(AnswerRequest request) {
         return call("답변", "/internal/ai/chat/answer", request, "sources");
+    }
+
+    /** 첫 화면 질문 후보. 내 정보는 보내지 않는다 */
+    JsonNode starters() {
+        return call("첫 화면 질문", "/internal/ai/chat/starters", Map.of(), "starters").path("starters");
     }
 
     /** list는 답에 꼭 있어야 하는 목록의 이름 */
