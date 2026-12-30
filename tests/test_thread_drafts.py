@@ -34,6 +34,14 @@ def checked(more=(), **bad):
     return drafts.Review(검토=[drafts.확인(칸=i, 지어낸_내용=b, 빠진_답=[], 고칠_점=[], 더_알려_주면_좋은_것=list(more)) for i, b in bad.items()])
 
 
+def revised(말="고쳤어요", **by):
+    return drafts.Revision(요청의_뜻="", 고친_칸=[drafts.고침(칸=i, 글=t) for i, t in by.items()], 말=말)
+
+
+def compared(**bad):
+    return drafts.RevisionCheck(검토=[drafts.고침확인(칸=i, 지어낸_내용=b, 안_지킨_요청=[]) for i, b in bad.items()])
+
+
 class DraftsTest(unittest.TestCase):
     def setUp(self):
         p = patch.object(config, "AI_INTERNAL_KEY", "test-key")
@@ -55,6 +63,33 @@ class DraftsTest(unittest.TestCase):
     def test_비밀값이_틀리면_막는다(self):
         for path in ("/questions", "/drafts"):
             self.assertEqual(self.send(path, [], headers={}, answers=[]).status_code, 401)
+
+    def revise(self, replies, **body):
+        return self.draft(replies, **dict(instruction="신청 사유를 짧게", fields=[field("f1", maxLength=20), field("f2", label="계획")], slots=["월세"],
+                                          sections=[dict(fieldId="f1", text="{월세}가 큽니다"), dict(fieldId="f2", text="그대로")]) | body)
+
+    def test_채팅은_고친_칸만_돌려준다(self):
+        out = self.revise([revised(f1="{월세}와 {직장}", f2="그대로", f9="없는 칸"), compared(f1=[])])
+        self.assertEqual(out["sections"], [dict(fieldId="f1", text="{월세}와 [확인 필요: 직장]")])
+        self.assertEqual((out["reply"], out["questions"]), ("고쳤어요", []))
+        self.assertTrue(all(r["passed"] for r in out["review"]))
+
+    def test_채팅에서_되물으면_검토하지_않는다(self):
+        out = self.revise([revised(말="f2 칸인가요?")])
+        self.assertEqual((out["sections"], out["reply"], self.ask.call_count), ([], "'계획' 칸인가요?", 1))
+
+    def test_채팅에서_지어내면_한_번만_다시_고친다(self):
+        out = self.revise([revised(f1="1등을 했다"), compared(f1=["1등"]), revised(f1="큽니다"), compared(f1=[])])
+        self.assertEqual((out["sections"][0]["text"], self.ask.call_count), ("큽니다", 4))
+        out = self.revise([revised(f1="7등"), compared(f1=[]), revised(f1="8등"), compared(f1=[])])
+        self.assertEqual([r["details"] for r in out["review"] if not r["passed"]], [["답에 없는 숫자 8"]])
+        out = self.revise([revised(f1="9등"), compared(f1=[]), llm.LlmError("x")])
+        self.assertEqual(out["sections"][0]["text"], "9등")
+
+    def test_채팅에서_말한_숫자는_지어낸_것이_아니다(self):
+        out = self.revise([revised(f1="3년 했습니다"), compared(f1=[])], instruction="3년 했다고 써 줘")
+        self.assertTrue(all(r["passed"] for r in out["review"]))
+        self.assertEqual(self.revise([revised(f1="5년입니다"), compared(f1=[])], turns=[dict(who="신청자", text="5년이에요")])["review"][0]["details"], [])
 
     def test_질문은_칸마다_하나이고_없는_칸은_기본_질문(self):
         r = self.send("/questions", [ask_for("f1", "f1", "f1", "f1", "f9")],

@@ -40,8 +40,10 @@ class ThreadDtos {
     record AnswersSaved(OffsetDateTime updatedAt, JsonNode answers) {
     }
 
-    /** 질문이나 초안을 만들어 달라는 부탁. 답은 먼저 저장해 두고 부른다. baseVersion을 보내면 AI를 부르지 않고 그 글로 돌아간다 */
-    record WriteRequest(@NotNull(message = "새로고침한 뒤 다시 시도해 주세요.") OffsetDateTime updatedAt, Integer baseVersion) {
+    /** 질문이나 초안을 만들어 달라는 부탁. 답은 먼저 저장해 두고 부른다. baseVersion을 보내면 AI를 부르지 않고 그 글로 돌아간다.
+     * instruction은 채팅으로 한 말. agreed는 직접 고친 글을 가려서 AI에 보내도 된다고 했는지 */
+    record WriteRequest(@NotNull(message = "새로고침한 뒤 다시 시도해 주세요.") OffsetDateTime updatedAt, Integer baseVersion,
+                        String instruction, Boolean agreed) {
     }
 
     /** 승인. 고친 것은 먼저 저장해 두고 부른다 */
@@ -51,17 +53,30 @@ class ThreadDtos {
     record Confirmed(OffsetDateTime updatedAt, String status) {
     }
 
-    /** draft가 null이면 질문만 늘어난 것이다 */
-    record WriteResult(OffsetDateTime updatedAt, JsonNode answers, JsonNode draft) {
+    /** draft가 null이면 질문만 늘었거나, 채팅에서 고치지 않고 답만 한 것이다. reply는 채팅의 답 */
+    record WriteResult(OffsetDateTime updatedAt, JsonNode answers, JsonNode draft, String reply) {
     }
 
-    /** 상세. 양식을 올리기 전이면 form, 저장하기 전이면 answers가 null. profile은 아직 적지 않은 칸에 미리 넣어 줄 값, drafts는 최근 것부터 */
+    /** 양식 파일 하나. ready가 false면 message가 까닭. filled는 채운 칸 수, replaced는 양식의 안내 글을 지우고 초안을 넣은 칸 이름 */
+    record FileRow(int no, String name, boolean ready, String message, int filled, List<String> replaced) {
+    }
+
+    /** 어느 파일에도 채우지 못한 칸. why는 NO_VALUE(적은 값이 없음)나 NO_SPOT(값은 있는데 자리를 못 찾음) */
+    record FileField(String fieldId, String form, String label, String why) {
+    }
+
+    /** status가 DONE(승인함)일 때만 받을 수 있다. retry는 자리 찾기에 실패해서 다시 부르면 될 수도 있을 때 true */
+    record FileList(String status, List<FileRow> files, List<FileField> left, boolean retry) {
+    }
+
+    /** 상세. 양식을 올리기 전이면 form, 저장하기 전이면 answers가 null. profile은 아직 적지 않은 칸에 미리 넣어 줄 값, drafts는 최근 것부터, chat은 초안을 고치며 주고받은 말(없으면 null) */
     record ThreadDetail(Long threadId, String itemId, String threadType, String title, String status,
                         OffsetDateTime createdAt, OffsetDateTime updatedAt, JsonNode form, JsonNode answers,
-                        Map<String, String> profile, List<JsonNode> drafts) {
-        static ThreadDetail from(DocThread t, JsonNode form, JsonNode answers, Map<String, String> profile, List<JsonNode> drafts) {
+                        Map<String, String> profile, List<JsonNode> drafts, JsonNode chat) {
+        static ThreadDetail from(DocThread t, JsonNode form, JsonNode answers, Map<String, String> profile, List<JsonNode> drafts,
+                                 JsonNode chat) {
             return new ThreadDetail(t.getThreadId(), t.getItemId(), t.getThreadType(), t.getTitle(), t.getStatus(),
-                    t.getCreatedAt(), t.getUpdatedAt(), form, answers, profile, drafts);
+                    t.getCreatedAt(), t.getUpdatedAt(), form, answers, profile, drafts, chat);
         }
     }
 }
