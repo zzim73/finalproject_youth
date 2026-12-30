@@ -27,7 +27,7 @@
   </header>
   <header class="top">
     <h1 id="title"></h1>
-    <button type="button" class="open-thread" data-thread aria-controls="thread" aria-expanded="false"><img src="assets/icon-file.svg" alt="">스레드 열기</button>
+    <button type="button" class="open-thread" data-thread disabled aria-controls="thread" aria-expanded="false"><img src="assets/icon-file.svg" alt="">신청 준비하기</button>
     <button type="button" class="open-history" id="openHistory">대화 기록</button>
   </header>
 
@@ -46,6 +46,7 @@
     <ul id="histPage"></ul>
   </section>
 
+  <div class="trying col" id="trying" role="status" hidden><p><b>바꾼 조건으로 답하고 있어요</b><span></span></p><button type="button" id="untry">내 조건으로 돌아가기</button></div>
   <form class="ask" id="form">
     <label for="q" class="hide">질문 입력</label>
     <textarea id="q" rows="1" maxlength="1000"></textarea>
@@ -54,10 +55,9 @@
   </form>
 
   <section class="examples">
-    <h2>이렇게 물어보세요</h2>
-    <button type="button"><b>수당</b><span>알바 중에도 청년수당을 신청할 수 있어?</span></button>
-    <button type="button"><b>주거</b><span>서울 청년월세지원은 얼마까지 나와?</span></button>
-    <button type="button"><b>취업</b><span>면접 정장을 무료로 빌릴 수 있어?</span></button>
+    <div class="age"><h2 id="exTitle"></h2><div role="group" aria-label="나이대" id="ages"><button type="button" data-age="20">20대</button><button type="button" data-age="30">30대</button></div></div>
+    <div class="qs" id="qs"></div>
+    <p class="basis" id="basis"></p>
   </section>
   <p class="notice">답변에 오류가 있을 수 있어요. 신청 전 공고 원문을 확인하세요.</p>
 </main>
@@ -76,12 +76,26 @@
   <div></div>
 </dialog>
 
+<dialog class="sources" id="prepare" aria-labelledby="prepareTitle">
+  <h2 id="prepareTitle">어느 공고를 준비할까요?</h2>
+  <form method="dialog"><button aria-label="닫기"><img src="assets/icon-x.svg" alt=""></button></form>
+  <p>고른 공고의 신청 서류를 함께 준비해요.</p>
+  <div></div>
+</dialog>
+
+<dialog class="sources" id="conditions" aria-labelledby="conditionsTitle">
+  <h2 id="conditionsTitle">다른 조건으로 확인하기</h2>
+  <form method="dialog"><button aria-label="닫기"><img src="assets/icon-x.svg" alt=""></button></form>
+  <p>결과가 달라질 수 있는 조건만 바꿔 볼 수 있어요. 내 정보에는 저장되지 않고 이 대화에서만 써요.</p>
+  <form class="fields" id="fields"></form>
+</dialog>
+
 <dialog class="confirm" id="confirm" aria-labelledby="confirmTitle">
   <h2 id="confirmTitle">이 대화를 삭제할까요?</h2>
   <p>삭제한 대화는 복구할 수 없어요.</p>
   <form method="dialog"><button>취소</button><button class="danger" value="delete">삭제</button></form>
 </dialog>
 <div class="toast" id="toast" role="status"></div>
-<script src="chat.js"></script>
+<script src="chat.js?v=5"></script>
 </body>
 </html>

@@ -60,15 +60,23 @@ img { flex: none; }
 .home .ask { min-height: 116px; padding: 18px 90px 18px 22px; border-color: #95acef; border-radius: 22px; }
 .home .ask .count { display: block; margin-top: 32px; }
 .home .ask:focus-within:has(textarea:placeholder-shown) { box-shadow: var(--shadow); }
-.open-thread:hover, .follow:hover { background-color: #e3ebff; }
+.open-thread:disabled { background: #f1f4fa; color: var(--sub); cursor: default; }
+.open-thread:disabled img { filter: grayscale(1); opacity: .6; }
+.open-thread:not(:disabled):hover, .follow:hover { background-color: #e3ebff; }
 .open-history:hover { color: var(--blue); }
 #send:not(:disabled):hover { background-color: #2045c9; }
 
 .examples { padding-top: 47px; }
-.examples h2 { margin-bottom: 18px; color: var(--sub); font-size: 15px; font-weight: 600; }
-.examples button { display: flex; align-items: center; width: 100%; height: 60px; padding: 0 28px 0 1px; border-top: 1px solid var(--line); background: url(assets/icon-chevron.svg) right 2px center no-repeat; text-align: left; font-size: 17px; font-weight: 500; }
-.examples button:last-child { height: 61px; border-bottom: 1px solid var(--line); }
-.examples button:hover { background-color: var(--soft); }
+.age { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px; margin-bottom: 14px; }
+.examples h2 { font-size: 17px; font-weight: 700; }
+#ages { display: flex; flex: none; gap: 8px; }
+#ages button { height: 44px; padding: 0 20px; border: 1px solid var(--line); border-radius: 22px; color: var(--sub); font-size: 15px; font-weight: 600; }
+#ages button[aria-pressed=true] { border-color: var(--blue); background: var(--blue); color: #fff; }
+.basis { margin-top: 14px; color: var(--sub); font-size: 13px; line-height: 20px; }
+.basis a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.qs button { display: flex; align-items: center; width: 100%; height: 60px; padding: 0 28px 0 1px; border-top: 1px solid var(--line); background: url(assets/icon-chevron.svg) right 2px center no-repeat; text-align: left; font-size: 17px; font-weight: 500; }
+.qs button:last-child { height: 61px; border-bottom: 1px solid var(--line); }
+.qs button:hover { background-color: var(--soft); }
 .examples b { flex: none; width: 94px; color: var(--blue); font-size: 15px; font-weight: 600; }
 .notice { flex: none; padding: 28px 20px 30px; color: var(--sub); font-size: 14px; text-align: center; }
 
@@ -110,17 +118,36 @@ body:has(#q:not(:placeholder-shown)) .follow { display: none; }
 
 /* 출처: 하나면 바로 열고, 여럿이면 옆 창에서 고른다 */
 .source { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 10px 18px 10px 14px; border-radius: 10px; background: var(--soft); font-size: 16px; font-weight: 500; line-height: 1.4; }
-.source span { flex: 1; min-width: 0; }
+.source span { flex: 1; min-width: 0; text-align: left; }
 .source small { flex: none; color: var(--sub); font-size: 14px; font-weight: 400; }
-a.source:hover { background: var(--tint); }
+a.source:hover, button.source:hover { background: var(--tint); }
 .reply > .source, .many { margin-top: 20px; }
 .reply .quiet + :is(.many, .source) { margin-top: 12px; }
 .many { display: flex; align-items: center; gap: 10px; width: 100%; height: 48px; padding: 0 14px 0 13px; border: 1px solid var(--line); border-radius: 11px; font-size: 15px; line-height: 1.2; text-align: left; }
 .many:hover { border-color: #95acef; }
 .many b { flex: none; margin-right: 14px; color: var(--blue); font-weight: 600; }
 .many span { flex: 1; overflow: hidden; color: var(--sub); text-overflow: ellipsis; white-space: nowrap; }
+/* 다른 조건으로 확인하기 */
+.trying { display: flex; flex: none; align-items: center; gap: 12px; margin-bottom: 10px; padding: 10px 12px 10px 16px; border-radius: 12px; background: var(--tint); font-size: 15px; line-height: 1.4; }
+.trying[hidden] { display: none; }
+.trying p { flex: 1; min-width: 0; }
+.trying b { margin-right: 10px; color: var(--blue); font-weight: 600; }
+.trying button { flex: none; min-height: 44px; padding: 0 12px; border-radius: 8px; background: #fff; color: var(--blue); font-size: 14px; font-weight: 600; }
+.reply .tried { margin-top: 16px; color: var(--blue); font-size: 14px; font-weight: 600; }
+.sources .fields { position: static; display: grid; gap: 18px; }
+.sources #conditionsTitle ~ p { margin-bottom: 28px; line-height: 1.5; }
+.fields b { display: block; margin-bottom: 8px; font-size: 15px; font-weight: 600; }
+.fields span { display: flex; align-items: center; gap: 8px; }
+.fields :is(select, input) { width: 100%; height: 48px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: inherit; font: inherit; font-size: 16px; }
+.fields span input { flex: 1; min-width: 0; }
+.sources .fields .error { margin: 0; color: #c62828; }
+.sources .fields .error:empty { display: none; }
+.sources .fields button { display: block; width: 100%; height: 52px; border-radius: 10px; background: var(--blue); color: #fff; font-size: 16px; font-weight: 600; }
+
 .act { display: flex; gap: 13px; margin-top: 30px; }
-.act button, .confirm button { height: 50px; padding: 0 36px; border: 1px solid var(--line); border-radius: 10px; background: #fff; font-size: 15px; font-weight: 600; line-height: 1; }
+.change { margin-top: 30px; }
+.change p { margin-bottom: 10px; color: var(--sub); font-size: 15px; line-height: 23px; }
+.act button, .change button, .confirm button { height: 50px; padding: 0 36px; border: 1px solid var(--line); border-radius: 10px; background: #fff; font-size: 15px; font-weight: 600; line-height: 1; }
 .act .main { border-color: var(--blue); background: var(--blue); color: #fff; }
 
 .history { flex: 1; padding: 83px 0 40px; overflow-y: auto; }
@@ -214,7 +241,7 @@ dialog::backdrop { background: #14213b42; }
   .home .ask { min-height: 119px; }
   .home .ask .count { display: none; }
   .examples { padding-top: 36px; }
-  .examples button, .examples button:last-child { height: 64px; font-size: 15px; }
+  .qs button, .qs button:last-child { height: 64px; font-size: 15px; }
   .examples b { width: 46px; font-size: 14px; }
   .notice { padding: 14px 12px 20px; font-size: 12px; }
   .chat .notice { padding-top: 18px; padding-bottom: 29px; }
@@ -232,7 +259,7 @@ dialog::backdrop { background: #14213b42; }
   .home .ask { padding-right: 14px; padding-bottom: 66px; }
   .home .ask textarea { font-size: 16px; }
   .reply .quiet { font-size: 14px; }
-  .act button { padding-inline: 20px; }
+  .act button, .change button { padding-inline: 20px; }
   .history { padding-top: 40px; }
   /* 출처는 아래에서 올라온다 */
   .sources { inset: auto 0 0; width: 100%; height: auto; min-height: 398px; max-height: 85dvh; padding: 32px 24px; border-radius: 20px 20px 0 0; }
@@ -255,12 +282,12 @@ dialog::backdrop { background: #14213b42; }
   .hero h1 { margin-top: 12px; }
   .hero p { margin: 12px 0 22px; }
   .examples { padding-top: 22px; }
-  .examples button, .examples button:last-child { height: auto; min-height: 54px; }
+  .qs button, .qs button:last-child { height: auto; min-height: 54px; }
   .chat .notice { padding-block: 12px; }
 }
 @media (max-width: 370px) {
   .examples b { width: 38px; }
-  .examples button, .examples button:last-child { font-size: 14px; }
+  .qs button, .qs button:last-child { font-size: 14px; }
   .who .open-thread { padding-inline: 10px; gap: 5px; font-size: 14px; }
   .reply .facts { grid-template-columns: 70px minmax(0, 1fr); gap: 8px; }
   .confirm button, .confirm .danger { padding-inline: 24px; }
@@ -286,3 +313,11 @@ dialog::backdrop { background: #14213b42; }
   .reply .facts.long dd + dt { margin-top: 9px; }
   .reply .facts.long dd { font-size: 15px; line-height: 1.55; }
 }
+
+/* 공고를 견주는 표 */
+.reply .table { overflow-x: auto; margin: 14px 0; border-radius: 13px; background: var(--soft); }
+.reply .table table { width: 100%; min-width: 480px; border-collapse: collapse; font-size: 15px; line-height: 23px; }
+.reply .table th, .reply .table td { padding: 11px 16px; text-align: left; vertical-align: top; }
+.reply .table thead th { color: var(--sub); font-weight: 500; }
+.reply .table tbody tr { border-top: 1px solid #dbe3f5; }
+.reply .table tbody th { width: 30%; font-weight: 700; }
