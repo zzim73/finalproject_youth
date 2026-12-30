@@ -3,7 +3,7 @@
 """
 import json
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from functools import cache
 from typing import Literal
 from urllib.parse import unquote, urlparse
@@ -27,6 +27,12 @@ LATER = re.compile(r"추후|향후|예정|미정")
 OPENED = {"글": "읽었어요", "파일": "파일을 읽었어요", "빈화면": "내용이 비어 있어요", "접근금지": "열 수 없는 주소예요", "접속실패": "안 열렸어요"}
 JUDGED = {"확인됨": "맞는 양식이에요", "확인 필요": "맞는지 확실하지 않아요", "아님": "다른 양식이에요"}
 FORM_LINE = re.compile(r"신청서|지원서|동의서|서약서|계획서|서식|별지")
+KST = timezone(timedelta(hours=9))
+
+
+def today_kst() -> date:
+    return datetime.now(KST).date()
+
 
 SYSTEM = """너는 청년 정책을 신청할 때 내야 하는 서류를 찾아 주는 비서다.
 가장 중요한 일은 신청자가 "직접 써야 하는 서류"(신청서, 지원서, 사업계획서, 자기소개서, 동의서 등)를 가려내고 그 빈 양식 파일을 찾는 것이다. 다음 담당이 그 양식에 초안을 쓴다.
@@ -125,10 +131,13 @@ def prepare(state: DocState) -> dict:
     first = "\n\n".join(show(book, u) for u in p["urls"]) or "(링크 없음)"
     # 전국 정책도 신청은 지역마다 따로 받는 것이 많다. AI에게 맡기면 다른 지역 글을 먼저 집을 때가 있어 코드가 항상 찾는다
     seoul = search(book, f"서울시 {p['title']} 신청서 공고", "seoul.go.kr")
+    today = today_kst()
+    past = "\n우리 자료의 신청 기간은 이미 끝난 지난 회차다. 새 모집 공고가 나왔는지 먼저 검색한다." \
+        if p.get("apply_end") and p["apply_end"] < today else ""
     return {**book, "policy": p, "turns": 0, "opens": 0, "searches": 0, "tries": 0, "verdicts": {}, "messages": [
-        SystemMessage(SYSTEM.format(today=date.today()) + "\n제출 서류 칸이나 신청 방법의 글을 근거로 쓸 때는 url에 DB라고 적는다."),
+        SystemMessage(SYSTEM.format(today=today) + "\n제출 서류 칸이나 신청 방법의 글을 근거로 쓸 때는 url에 DB라고 적는다."),
         HumanMessage(f"정책: {p['title']}\n담당: {p['org']}\n설명: {p['summary']}\n신청 방법: {p['how']}\n"
-                     f"사업 기간: {p['period']}\n제출 서류 칸: {p['docs'] or '(비어 있음)'}\n\n원래 링크를 열어 본 결과\n{first}\n\n서울시 사이트에서 검색한 결과\n{seoul}")]}
+                     f"사업 기간: {p['period']}{past}\n제출 서류 칸: {p['docs'] or '(비어 있음)'}\n\n원래 링크를 열어 본 결과\n{first}\n\n서울시 사이트에서 검색한 결과\n{seoul}")]}
 
 
 # ── 2. 찾기 (AI) ──
@@ -221,7 +230,7 @@ def check(state: DocState) -> dict:
         p = state["policy"]
         problems.append("담당 부처의 시행지침을 아직 안 봤다")
         guide = "\n시행지침 검색 결과 (같은 정책의 공고를 열고 첨부된 지침 파일을 읽는다):\n" \
-            + search(book, f"{p['org']} {p['title']} {date.today().year} 시행지침", None)
+            + search(book, f"{p['org']} {p['title']} {today_kst().year} 시행지침", None)
 
     out = "아직 끝내지 않는다. 더 찾아보고, 그래도 없으면 그대로 끝내라.\n" + "\n".join(problems) + guide
     unread = [f"- {name} → {u}" for u, (name, _) in book["files"].items() if u not in book["pages"]][:15]
@@ -301,7 +310,7 @@ def check_form(policy: dict, book: dict, doc: str, url: str) -> dict:
     v = llm().with_structured_output(Verdict, method="json_schema", strict=True).invoke([SystemMessage(JUDGE), HumanMessage(
         f"찾는 정책: {policy['title']} ({policy['org']})\n찾는 서류: {doc}\n파일 이름: {name}\n"
         f"파일이 있던 페이지: {cut(where, n=1500)}\n\n파일의 글:\n{text}")])
-    status = form_status(v, date.today().year)
+    status = form_status(v, today_kst().year)
     tell("found", text=JUDGED[status])
     return form | {"year": v.year, "reason": v.reason, "status": status}
 
@@ -416,10 +425,12 @@ def load_policy(no: str) -> dict | None:
         r = db.execute("""select i.title, coalesce(p.sprvsn_inst_cd_nm, i.org), left(p.plcy_expln_cn, 500), left(p.plcy_aply_mthd_cn, 400),
                                  concat(p.biz_prd_bgng_ymd, '~', p.biz_prd_end_ymd), p.sbmsn_dcmnt_cn,
                                  p.plcy_sprt_cn, concat_ws(' ', '나이 ' || nullif(concat_ws('~', i.age_min, i.age_max), ''), p.add_aply_qlfc_cnd_cn),
+                                 i.apply_start, i.apply_end, p.biz_prd_bgng_ymd,
                                  p.aply_url_addr, p.ref_url_addr1, p.ref_url_addr2
                           from item i join policy p using (item_id) where item_id = %s""", (f"policy:{no}",)).fetchone()
     if not r:
         return None
-    urls = dict.fromkeys(u.strip() for u in r[8:] if u and u.strip())
-    return {**dict(zip(("title", "org", "summary", "how", "period", "docs", "support", "who"), r)),
+    urls = dict.fromkeys(u.strip() for u in r[11:] if u and u.strip())
+    return {**dict(zip(("title", "org", "summary", "how", "period", "docs", "support", "who",
+                        "apply_start", "apply_end", "biz_start"), r)),
             "urls": [u if u.startswith("http") else "https://" + u for u in urls]}

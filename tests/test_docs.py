@@ -2,7 +2,8 @@
 import io
 import unittest
 import zipfile
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from langchain_core.messages import AIMessage
@@ -232,6 +233,35 @@ class Nodes(unittest.TestCase):
         self.assertEqual((o.call_count, r["opens"], len(r["messages"])), (state.MAX_OPEN, state.MAX_OPEN, 21))
         self.assertNotIn("https://made.up", r["pages"])
         self.assertNotIn("pages", s)   # 받은 기록장은 건드리지 않는다
+
+    def test_load_policy_keeps_dates_separate_from_urls(self):
+        row = ("청년 월세", "서울시", "설명", "신청 방법", "2026-01-01~2026-12-31", "신청서", "월 20만원", "나이 19~39",
+               date(2026, 5, 6), date(2026, 5, 19), date(2026, 1, 1),
+               "www.apply.kr", "https://ref1.kr", None)
+
+        class FakeDB:
+            def __enter__(self): return self
+            def __exit__(self, *a): return None
+            def execute(self, sql, params=None):
+                return SimpleNamespace(fetchone=lambda: row)
+
+        with patch.object(nodes.psycopg, "connect", return_value=FakeDB()):
+            p = nodes.load_policy("123")
+        self.assertEqual(p["period"], "2026-01-01~2026-12-31")
+        self.assertEqual(p["apply_start"], date(2026, 5, 6))
+        self.assertEqual(p["apply_end"], date(2026, 5, 19))
+        self.assertEqual(p["biz_start"], date(2026, 1, 1))
+        self.assertEqual(p["urls"], ["https://www.apply.kr", "https://ref1.kr"])
+
+    def test_prepare_adds_past_round_hint_only_when_apply_end_passed(self):
+        today = date(2026, 12, 27)
+        past_line = "우리 자료의 신청 기간은 이미 끝난 지난 회차다. 새 모집 공고가 나왔는지 먼저 검색한다."
+        for end, expected in ((date(2026, 9, 9), True), (today, False), (None, False)):
+            p = POLICY | {"apply_end": end}
+            with patch.object(nodes, "load_policy", return_value=p), patch.object(nodes, "search", return_value="[]"), \
+                    patch.object(nodes, "today_kst", return_value=today):
+                r = nodes.prepare({"no": "1"})
+            self.assertEqual(past_line in r["messages"][1].content, expected, end)
 
 
 class Graph(unittest.TestCase):
