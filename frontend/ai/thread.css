@@ -200,6 +200,13 @@ body { margin: 0; background: #eef2fd; }
 #thread .waiting::after { content: '…'; animation: wait 1.2s step-end infinite; }
 @keyframes wait { 50% { opacity: 0; } }
 
+/* 양식으로 받기 */
+#thread .receive { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; }
+#thread .receive + .receive { border-top: 1px dashed #e6e9f2; }
+#thread .receive > div { flex: 1 1 180px; min-width: 0; }
+#thread .receive button { flex: none; min-height: 44px; padding: 8px 14px; font-size: 13px; }
+#thread .receive ~ .warn, #thread .receive ~ .sub { margin-top: 8px; }
+
 /* 옮겨 적기 */
 #thread .copy { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 8px 0; }
 #thread .copy button { flex: none; min-height: 44px; padding: 8px 14px; font-size: 13px; }

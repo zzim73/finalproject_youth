@@ -31,6 +31,15 @@ async function api(method, path, body) {
   return data;
 }
 
+// 파일 받기. 주소로 바로 이동하지 않아서, 실패해도 쓰던 화면이 남고 까닭을 보여 줄 수 있다
+async function download(path, name) {
+  const res = await fetch(SPRING + path, { credentials: 'include' });
+  if (!res.ok) throw await res.json();
+  const link = el('a', { href: URL.createObjectURL(await res.blob()), download: name });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+}
+
 // SSE로 진행 단계(step)와 글자 조각(draft.delta)을 받는다. 끝(done)의 결과를 돌려준다
 async function streamApi(path, body, on = {}) {
   const headers = { Accept: 'text/event-stream, application/json;q=0.9' }, upload = body instanceof FormData;
@@ -1152,6 +1161,66 @@ function writeStep(form) {
   return { area, draw, input, reveal, pending: () => target >= 0 };
 }
 
+// 4단계 마무리의 양식으로 받기: 승인한 뒤에 파일마다 채운 HWPX를 받는다. 자리를 찾는 중이면 목록이 늦게 온다
+function receiveArea(form) {
+  const card = el('div', { className: 'card' }), fault = el('p', { className: 'error' });
+  const area = say('', card), bubble = area.querySelector('.bubble');
+  let shown = ''; // 목록을 받아 온 때의 updatedAt. 고치고 다시 승인하면 새로 받아 온다
+  fault.setAttribute('role', 'alert');
+  const again = () => {
+    const b = el('button', { type: 'button', className: 'ghost' }, '다시 시도');
+    b.addEventListener('click', load);
+    return b;
+  };
+  async function load() {
+    const mine = work, at = shown = mine.updatedAt, waiting = el('p', { className: 'sub waiting' }, '양식에서 채울 자리를 확인하고 있어요. 길면 1분쯤 걸려요');
+    waiting.setAttribute('role', 'status');
+    fault.textContent = '';
+    bubble.textContent = '적은 내용을 양식에 채워 드릴게요.';
+    card.replaceChildren(waiting);
+    let list;
+    try {
+      list = await api('GET', `/api/threads/${encodeURIComponent(mine.id)}/files`);
+    } catch (err) {
+      if (work !== mine || shown !== at) return;
+      explain(err, fault);
+      return card.replaceChildren(fault, again());
+    }
+    if (work === mine && shown === at) paint(list);
+  }
+  function fileRow(f) {
+    const info = el('div', {}, el('b', {}, f.name), el('div', { className: 'sub' }, f.ready ? `${f.filled}칸을 채웠어요` : f.message));
+    if (!f.ready) return el('div', { className: 'receive' }, info);
+    const b = el('button', { type: 'button' }, '양식으로 받기');
+    b.setAttribute('aria-label', `${f.name} 양식으로 받기`);
+    b.addEventListener('click', async () => {
+      const mine = work;
+      b.disabled = true;
+      fault.textContent = '';
+      try {
+        await download(`/api/threads/${encodeURIComponent(mine.id)}/files/${f.no}`, f.name.replace(/\.[^.]*$/, '') + '_작성.hwpx');
+      } catch (err) {
+        if (work === mine) explain(err, fault);
+      }
+      b.disabled = false;
+    });
+    if (f.replaced.length) info.append(el('p', { className: 'warn' }, `안내 글을 지우고 초안을 넣은 칸이 있으니 원본과 비교해 주세요: ${[...new Set(f.replaced)].join(', ')}`));
+    return el('div', { className: 'receive' }, info, b);
+  }
+  function paint(list) {
+    const ready = list.files.some((f) => f.ready), marks = writingFields(form).reduce((n, f) => n + gaps(valueOf(f)).length, 0);
+    const move = list.left.filter((f) => f.why === 'NO_SPOT');
+    bubble.textContent = ready ? '양식에 채워 뒀어요. 필요한 파일을 받으세요.' : '지금은 양식에 채워 드릴 수 있는 파일이 없어요.';
+    card.replaceChildren(...list.files.map(fileRow), fault, list.retry ? again() : '',
+      ready && marks ? el('p', { className: 'warn' }, `[확인 필요]가 ${marks}곳 있어요. 받은 파일에도 그대로 들어가니 채운 뒤에 내 주세요.`) : '',
+      ready && move.length ? el('details', { className: 'row' }, el('summary', {}, `직접 옮길 칸 ${move.length}개`, el('span', { className: 'sub' }, '적은 값은 있지만 양식에서 자리를 찾지 못했어요. 아래에서 복사해 주세요.')),
+        ...groupBy(move, (f) => f.form).map((same) => el('p', { className: 'sub' }, el('b', {}, same[0].form), [...new Set(same.map((f) => f.label))].join(', ')))) : '',
+      ready ? el('p', { className: 'warn' }, '성명처럼 여러 곳에 적는 칸은 일부만 채워질 수 있어요. 받은 파일에 빈칸이 없는지 확인해 주세요.') : '',
+      ready ? el('p', { className: 'sub' }, '한글 파일(HWPX)로 받아요. 내기 전에 열어서 칸이 맞는지, 글이 길어 쪽이 밀리지 않았는지 확인해 주세요.') : '');
+  }
+  return { area, draw: () => { if (shown !== work.updatedAt) load(); } };
+}
+
 // 4단계 마무리의 옮겨 적기: 적은 값과 글을 서식별로 복사한다. 원본 파일은 고치지 않는다
 function copyArea(form) {
   const rows = el('div'), note = el('p', { className: 'sub' }), opened = new Map();
@@ -1192,14 +1261,14 @@ function copyArea(form) {
   const all = button('전체 복사', '전체 복사', (b) => copy(b, groups().filter((g) => g.filled.length).map((g) => [`■ ${g.name}`,
     ...g.filled.map((f) => (f.fillBy === 'AI' ? `${nameOf(f)}:\n${valueOf(f)}` : `${nameOf(f)}: ${valueOf(f)}`)),
     ...(g.empty.length ? [`(비어 있음) ${namesOf(g.empty)}`] : []), ...(g.self.length ? [`(원본에 직접 작성) ${namesOf(g.self)}`] : [])].join('\n')).join('\n\n'), '모두'));
+  all.className = 'ghost';
   const card = el('div', { className: 'card' });
   const area = say('', card);
   function draw(done) {
     const list = groups();
     area.querySelector('.bubble').textContent = done
-      ? '적은 내용을 복사해서 원본 양식에 붙여 넣으세요. 서식을 누르면 하나씩 복사할 수 있어요.'
+      ? '양식에 채우지 못한 칸은 복사해서 붙여 넣으세요. 서식을 누르면 하나씩 복사할 수 있어요.'
       : '내용을 확인해 주세요. 서식을 누르면 볼 수 있어요.';
-    all.className = done ? '' : 'ghost';
     all.disabled = !!work.busy || !list.some((g) => g.filled.length);
     card.replaceChildren(...(done ? [all, note, rows] : [rows, all, note]));
     rows.replaceChildren(...list.map((g) => {
@@ -1228,7 +1297,7 @@ function finishArea(form, onShowDocs) {
     const showDocs = el('button', { type: 'button', className: 'back' }, '서류 보기');
     showDocs.addEventListener('click', onShowDocs);
     next.replaceChildren(...(done ? [el('ol', {},
-      el('li', {}, '아래에서 복사해 원본 양식에 붙여 넣어요.'),
+      el('li', {}, '아래에서 양식으로 받고, 못 채운 칸은 복사해 붙여 넣어요.'),
       el('li', {}, '서명, 날짜, 주민등록번호처럼 직접 쓸 칸을 채워요.'),
       el('li', {}, '필요 서류를 챙겨요. ', showDocs),
       el('li', {}, `직접 신청해요. 접수: ${period(n.applyStart, n.applyEnd)}, 방법: ${n.applyMethods.join(', ') || '공고문에서 확인해 주세요'}`))]
@@ -1263,13 +1332,14 @@ function finishArea(form, onShowDocs) {
 }
 
 function finishStep(form, onShowDocs) {
-  const area = el('div', { className: 'step' }), approve = finishArea(form, onShowDocs), copying = copyArea(form);
+  const area = el('div', { className: 'step' }), approve = finishArea(form, onShowDocs), receive = receiveArea(form), copying = copyArea(form);
   const draw = () => {
     const done = work.status === 'DONE' && !work.dirty;
     approve.draw(done);
     copying.draw(done);
-    // 승인 전에는 확인할 내용을 먼저, 승인 뒤에는 할 일 안내와 전체 복사를 강조한다
-    area.replaceChildren(...(done ? [approve.area, copying.area] : [copying.area, approve.area]));
+    if (done) receive.draw();
+    // 승인 전에는 확인할 내용을 먼저, 승인 뒤에는 할 일 안내와 양식으로 받기를 먼저 보여 준다
+    area.replaceChildren(...(done ? [approve.area, receive.area, copying.area] : [copying.area, approve.area]));
   };
   return { area, draw, refresh: draw, input: () => ({ hint: '고칠 것이 있으면 위의 단계를 눌러 주세요' }) };
 }
