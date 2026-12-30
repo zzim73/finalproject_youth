@@ -203,7 +203,10 @@ def policy(df):
              "신청": [("신청 기간", when), ("신청 방법", f("plcy_aply_mthd_cn", "신청 방법")),
                     ("심사", f("srng_mthd_cn", "심사")), ("제출 서류", f("sbmsn_dcmnt_cn", "제출 서류"))]},
             {"age_min": lo, "age_max": hi, "apply_status": r["aply_prd_se_cd_nm"], "apply_start": r["aply_ymd_start"],
-             "apply_end": r["aply_ymd_end"], "cash_type": r["cash_type"], "income_max_raw": num(mx)}, ck)
+             "apply_end": r["aply_ymd_end"], "cash_type": r["cash_type"], "income_max_raw": num(mx),
+             # 정책 번호는 등록일로 시작한다
+             "policy": {"name": clean(r["plcy_nm"]), "regions": names(r["zip_cd_nm"]), "agency": clean(r["sprvsn_inst_cd_nm"]),
+                        "registered_year": int(year) if (year := r["plcy_no"][:4]).isdigit() else None}}, ck)
 
 
 def recruit(df):

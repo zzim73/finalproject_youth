@@ -13,11 +13,21 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
+from starlette.responses import Response
+from starlette.types import Scope
 
 from .config import FRONTEND, SITE
 from .routes import assistant, chat, proxy, threads
 
 log = logging.getLogger("uvicorn.error")
+
+
+class FreshFiles(StaticFiles):
+    """이 지시가 없으면 브라우저가 예전 chat.js를 묻지 않고 계속 써서 고친 화면이 보이지 않는다. 바뀌지 않았으면 304라 다시 받지 않는다"""
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
 
 
 @asynccontextmanager
@@ -32,11 +42,12 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="청년몽땅 AI", lifespan=lifespan)
 app.include_router(chat.router)
+app.include_router(chat.internal)
 app.include_router(assistant.router)
 app.include_router(threads.router)
 app.include_router(proxy.router)
 # 마운트는 등록 순서대로 매칭되니 /ai 를 / 보다 먼저
-app.mount("/ai", StaticFiles(directory=FRONTEND / "ai", html=True), name="ai")
+app.mount("/ai", FreshFiles(directory=FRONTEND / "ai", html=True), name="ai")
 if SITE.is_dir():
     app.mount("/", StaticFiles(directory=SITE, html=True), name="site")
 else:

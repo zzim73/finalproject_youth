@@ -2,7 +2,7 @@
 from datetime import date
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 
 class Source(StrEnum):
@@ -165,6 +165,38 @@ class Profile(BaseModel):
     emailAlert: bool | None = None
 
 
+class MedianIncome(StrEnum):
+    UNDER_50 = "50% 이하"
+    UNDER_100 = "50% 초과 100% 이하"
+    UNDER_150 = "100% 초과 150% 이하"
+    OVER_150 = "150% 초과"
+
+
+class Household(BaseModel):
+    """'다른 조건으로 확인하기'에서 그 대화에만 고른 가족·집 조건. 프로필에는 없고 저장하지도 않는다"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    medianIncome: MedianIncome | None = Field(None, title="가구 소득(기준 중위소득 대비)")
+    homeless: bool | None = Field(None, title="무주택")
+    hasChildren: bool | None = Field(None, title="자녀")
+
+
+class Condition(StrEnum):
+    """화면에서 바꿀 수 있는 조건. 값은 Profile과 Household의 칸 이름과 같다"""
+    BIRTH = "birthDate"
+    REGION = "regionSido"
+    SCHOOL = "schoolStatus"
+    MAJOR = "major"
+    JOB = "jobStatus"
+    CAREER = "hasWorkHistory"
+    MARITAL = "maritalStatus"
+    INCOME = "annualIncome"
+    MEDIAN_INCOME = "medianIncome"
+    HOMELESS = "homeless"
+    CHILDREN = "hasChildren"
+
+
 class Message(BaseModel):
     role: Role
     content: str
@@ -173,6 +205,7 @@ class Message(BaseModel):
 class RagInput(BaseModel):
     question: str = Field(min_length=1)
     profile: Profile = Profile()
+    household: Household = Household()
     history: list[Message] = []
     today: date
 
@@ -190,6 +223,7 @@ class SearchQuery(BaseModel):
 class SourceChoice(BaseModel):
     groups: list[SourceGroup]
     result: ChoiceResult
+    wide: bool   # 찾는 내용 없이 종류 전체를 훑어 달라는 질문
     input_tokens: int
     output_tokens: int
 
@@ -200,8 +234,17 @@ class Round(BaseModel):
     end: date | None
 
 
+class PolicyMeta(BaseModel):
+    """같은 정책의 다른 해 공고를 찾는 데 쓰는 칸"""
+    name: str
+    regions: list[str]
+    agency: str
+    registered_year: int | None   # 번호에서 읽지 못하면 비운다
+
+
 class DocMeta(BaseModel):
     apply_end: date | None = None
+    policy: PolicyMeta | None = None   # 정책에만 있다
     rounds: list[Round] = []
 
 
@@ -216,11 +259,16 @@ class Document(BaseModel):
 
 class SearchHit(BaseModel):
     doc_id: str
+    source: Source
     item_ids: list[str]   # Spring이 이 값으로 공고를 찾아 자격을 판정한다
     title: str
     url: str | None
     text: str
-    rounds: list[Round]
+    rounds: list[Round]   # 훈련의 아직 시작하지 않은 회차. started면 이미 시작한 회차
+    started: bool = False   # 모든 회차가 이미 시작한 훈련
+    open_total: int | None = None   # 넓은 목록 질문에서 찾았으면, 같은 종류에서 지금 신청할 수 있는 공고 수
+    has_forms: bool = False   # 지금 신청할 수 있고 제출할 서류 이름이 적힌 정책
+    past_year: int | None = None   # 신청이 작년이나 그 전에 끝났고 새 공고가 없는 정책이면 끝난 해
 
 
 class ConditionResult(StrEnum):
@@ -241,9 +289,9 @@ class ConditionCheck(BaseModel):
 
 
 class Verdict(BaseModel):
-    """Spring 자격 판정 결과. 아직 이어지지 않아 실제 실행에서는 비어 있다"""
-    item_id: str
-    status: Eligibility
+    """Spring 자격 판정 결과. Spring은 itemId·result라는 이름으로 보낸다"""
+    item_id: str = Field(validation_alias=AliasChoices("item_id", "itemId"))
+    status: Eligibility = Field(validation_alias=AliasChoices("status", "result"))
     checks: list[ConditionCheck] = []
 
 
@@ -256,6 +304,10 @@ class LlmReply(BaseModel):
 class Answer(BaseModel):
     text: str
     cited: list[SearchHit]
+    personal: bool   # 내 정보를 알아야 더 정확히 답할 수 있는 질문. 화면이 비서로 가는 버튼을 보여 준다
+    judged: bool   # 받을 수 있는지나 맞는 혜택을 알려 준 답. 서류나 날짜만 물은 답이면 False
+    follow: str | None   # 이어서 물을 만한 질문. 마땅한 것이 없으면 None
+    more: bool   # 질문에 맞는데 답에 쓰지 않은 공고가 남았다
     input_tokens: int
     output_tokens: int
 
