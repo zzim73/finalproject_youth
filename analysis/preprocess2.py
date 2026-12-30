@@ -11,6 +11,7 @@
 """
 import calendar, re
 from collections import Counter
+from datetime import date, datetime, timedelta, timezone
 import numpy as np
 import pandas as pd
 import build_clean as bc
@@ -189,6 +190,22 @@ def biz_period(s):
     return (_ymd(a, False) if a else None), (_ymd(b, True) if b else None), False
 
 
+def clear_fake_apply_period(df, today):
+    """사업 기간(1/1~12/31)을 그대로 적은 가짜 신청 기간을 비우고 확인 사유를 붙인다."""
+    s, e = df["aplyYmd_start"], df["aplyYmd_end"]
+    # 이미 끝난 사업은 신청 마감일을 남겨 둬야 챗봇이 지난 정책으로 알아본다
+    fake = (
+        s.notna() & e.notna() & df["bizPrdBgngYmd"].notna() & df["bizPrdEndYmd"].notna()
+        & (df["bizPrdEndYmd"].astype(str) >= today.isoformat())
+        & s.astype(str).str.endswith("-01-01") & e.astype(str).str.endswith("-12-31")
+        & s.eq(df["bizPrdBgngYmd"]) & e.eq(df["bizPrdEndYmd"])
+    )
+    if fake.any():
+        df.loc[fake, ["aplyYmd_start", "aplyYmd_end"]] = None
+        add_check(df, fake, "신청 기간 확인")
+    return int(fake.sum())
+
+
 def youthcenter_policy(df, raw):
     sets = {frozenset(z.strip() for z in str(v).split(",") if z.strip()) for v in raw["zipCd"].dropna()}
     nations = [s for s in sets if len({c[:2] for c in s}) >= 15]  # 시도 거의 전부가 들어 있는 묶음 = 전국 대상
@@ -203,6 +220,8 @@ def youthcenter_policy(df, raw):
     df["bizPrdBgngYmd"] = df["bizPrdBgngYmd"].fillna(r.str[0])
     df["bizPrdEndYmd"] = df["bizPrdEndYmd"].fillna(r.str[1])
     add_check(df, r.str[2] & df["bizPrdBgngYmd"].isna() & df["bizPrdEndYmd"].isna(), "사업기간 확인")
+    n_fake = clear_fake_apply_period(df, datetime.now(timezone(timedelta(hours=9))).date())
+    print(f"[youthcenter_policy] 가짜 신청 기간 {n_fake}건 정리")
     df["상시"] = df["aplyPrdSeCd"].astype(str) == "0057002"  # 신청 기준 상시 (사업기간 먼 날짜는 상시 아님)
     return df
 
@@ -310,6 +329,22 @@ _d = pd.DataFrame({
     "plcyExplnCn": [None, None, None, None, None, "연간 300만 원 장학금 지원", None, "청년수당 등 시책사업 추진"],
     "plcyPvsnMthdCd": ["0042006", "0042006", "0042007", "0042010", "0042003", "0042005", "0042013", "0042002"]})
 assert cash_type(_d).tolist() == ["현금", "아님", "아님", "현금성", "현금성", "현금", "아님", "아님"], cash_type(_d).tolist()
+_f = pd.DataFrame({
+    "aplyYmd_start": ["2026-01-01", "2026-01-01", "2027-01-01", None, "2025-01-01"],
+    "aplyYmd_end": ["2026-12-31", "2026-12-30", "2027-12-31", None, "2025-12-31"],
+    "bizPrdBgngYmd": ["2026-01-01", "2026-01-01", None, "2026-01-01", "2025-01-01"],
+    "bizPrdEndYmd": ["2026-12-31", "2026-12-31", None, "2026-12-31", "2025-12-31"],
+    "bizPrdEtcCn": [None, None, "2027년", None, None],
+    "check_needed": [["jobCd"], None, None, None, None],
+})
+_fr = _f["bizPrdEtcCn"].map(biz_period)
+_f["bizPrdBgngYmd"] = _f["bizPrdBgngYmd"].fillna(_fr.str[0])
+_f["bizPrdEndYmd"] = _f["bizPrdEndYmd"].fillna(_fr.str[1])
+assert clear_fake_apply_period(_f, date(2026, 12, 31)) == 2
+assert pd.isna(_f.loc[0, "aplyYmd_start"]) and pd.isna(_f.loc[0, "aplyYmd_end"]) and _f.loc[0, "bizPrdBgngYmd"] == "2026-01-01"
+assert _f.loc[0, "check_needed"] == ["jobCd", "신청 기간 확인"] and _f.loc[1, "aplyYmd_end"] == "2026-12-30"
+assert pd.isna(_f.loc[2, "aplyYmd_start"]) and _f.loc[2, "check_needed"] == ["신청 기간 확인"]
+assert _f.loc[4, "aplyYmd_start"] == "2025-01-01" and _f.loc[4, "aplyYmd_end"] == "2025-12-31" and _f.loc[4, "check_needed"] is None
 
 
 def main():

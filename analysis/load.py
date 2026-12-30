@@ -2,6 +2,7 @@
   - 처음 돌리면 schema.sql로 표 21개를 만든다 (item 표가 이미 있으면 건너뜀)
   - 공고마다 item(공통 목록)에 한 줄, 출처별 상세 표에 한 줄. 둘은 item_id로 이어진다
   - 상세 표 칸 이름은 API 이름을 snake_case로 (plcyNm → plcy_nm)
+  - 정책에는 보조금24에서 사람이 공고를 확인하고 고른 것(data/gov24_policy.csv)도 같이 넣는다
   - 다시 돌리면 바뀐 행은 고치고, 이번 수집에 없는 공고는 지우지 않고 item.is_active = false
 
 사용: .env 에 DATABASE_URL 을 넣고 .venv/bin/python analysis/load.py
@@ -143,6 +144,26 @@ def upsert(table, names, pk):
             + ", ".join(f"{n} = excluded.{n}" for n in names if n != pk))
 
 
+PICKS = bc.ROOT / "data" / "gov24_policy.csv"
+# 번호는 온통청년처럼 날짜로 시작한다 (보조금24 수정일 + 서비스ID). 챗봇이 앞 8자리로 지난 정책을 가린다
+PICK_RULES = {"plcyNo": r"20\d{6}[0-9A-Z]{12}", "zipCdNm": r"전국|서울 전체|서울 \S+구", "cashType": "현금|현금성|아님", "aplyPrdSeCdNm": "특정기간|상시|마감",
+              "aplyYmd_start": r"\d{4}-\d\d-\d\d|", "aplyYmd_end": r"\d{4}-\d\d-\d\d|"}
+
+
+def picks(path=PICKS):
+    """보조금24에서 고른 정책. 칸 이름은 온통청년과 같고 목록 칸은 |로 나눈다. 엑셀이 긴 번호를 3.14E+11로 바꿔 저장하기도 해서 모양을 본다."""
+    df = pd.read_csv(path, dtype=str, encoding="utf-8-sig")
+    unknown = set(df) - set(TABLES["youthcenter_policy"][2].split())
+    bad = [f"{r['plcyNo']} {c}" for r in df.fillna("").to_dict("records") for c, rule in PICK_RULES.items() if not re.fullmatch(rule, r[c])]
+    if unknown or bad:
+        raise SystemExit(f"{path.name}: 모르는 칸 {sorted(unknown)}, 값이 이상한 곳 {bad}")
+    for c in df:
+        if TYPES.get(c) == "text[]":
+            df[c] = [v.split("|") if isinstance(v, str) else None for v in df[c]]
+    df["상시"] = df["aplyPrdSeCdNm"] == "상시"
+    return df
+
+
 def statements(src):
     """(item 넣기 문장, item 행들, 상세 표 넣기 문장, 상세 표 행들)"""
     table, _, cols = TABLES[src]
@@ -150,6 +171,8 @@ def statements(src):
     source, category, key, common = ITEM[src]
     common = common or HOUSE_ITEM
     df = pd.read_parquet(pp2.PREP2 / f"{src}.parquet")
+    if src == "youthcenter_policy":
+        df = pd.concat([df, picks()], ignore_index=True)
     items, details = [], []
     for r in df.to_dict("records"):
         iid = item_id(source, key(r))
@@ -218,6 +241,10 @@ def main():
             if n != len(items):  # 키가 겹치면 여기서 걸린다
                 raise SystemExit(f"{table}: 파일 {len(items)}행, DB {n}행이라 되돌림")
             print(f"{table:14s} {n:5d}행")
+    # DB에 다 넣고 나서 부른다. AI가 오류 나도 넣은 데이터는 남고, pay_to.py만 다시 돌리면 된다
+    print("새 현금 정책을 AI가 읽는 중 (여기서 오류가 나면 pay_to.py만 다시 돌리기)")
+    import pay_to
+    pay_to.main()
 
 
 if __name__ == "__main__":

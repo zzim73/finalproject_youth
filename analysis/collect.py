@@ -27,7 +27,7 @@ SOURCES = {
     "youthcenter_policy": (
         "https://www.youthcenter.go.kr/go/ythip/getPlcy",
         {"apiKeyNm": E.get("YOUTHCENTER_API_KEY"), "pageSize": 100, "rtnType": "json"},
-        lambda p: {"pageNum": p}, "json", 40, None),
+        lambda p: {"pageNum": p}, "json", 100, None),
     "kstartup": (
         "https://apis.data.go.kr/B552735/kisedKstartupService01/getAnnouncementInformation01",
         {"serviceKey": E.get("DATA_GO_KR_API_KEY"), "perPage": 100, "returnType": "json"},

@@ -157,7 +157,9 @@ CREATE TABLE policy (
   zip_cd_nm TEXT[],
   add_aply_qlfc_cnd_cn TEXT,
   ptcp_prp_trgt_cn TEXT,
-  etc_mttr_cn TEXT
+  etc_mttr_cn TEXT,
+  pay_to TEXT,
+  pay_amount TEXT
 );
 COMMENT ON TABLE policy IS '온통청년 정책';
 COMMENT ON COLUMN policy.item_id IS '공통 목록 번호';
@@ -172,6 +174,8 @@ COMMENT ON COLUMN policy.last_mdfcn_dt IS '최종 수정일시';
 COMMENT ON COLUMN policy.plcy_sprt_cn IS '지원 내용';
 COMMENT ON COLUMN policy.plcy_pvsn_mthd_cd_nm IS '정책 제공방법';
 COMMENT ON COLUMN policy.cash_type IS '지원금 종류 (현금: 통장 입금 / 현금성: 이용권·할인·이자 대신 납부 / 아님: 대출·보증·교육 등)';
+COMMENT ON COLUMN policy.pay_to IS '누가 돈을 받나: 개인 / 학생 / 사업자 / 특별 / 안 받음. AI가 글을 읽고 적음(pay_to.py), 빈칸은 아직 안 읽음';
+COMMENT ON COLUMN policy.pay_amount IS '얼마를 받나 (예: 월 20만원씩 최대 12개월). AI가 글을 읽고 적음(pay_to.py), 빈 글은 공고에 금액이 없음';
 COMMENT ON COLUMN policy.sprt_scl_cnt IS '지원 규모 (인원·건수)';
 COMMENT ON COLUMN policy.aply_prd_se_cd_nm IS '신청기간 구분';
 COMMENT ON COLUMN policy.aply_ymd_start IS '신청 기간 시작일';

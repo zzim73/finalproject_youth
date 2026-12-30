@@ -11,7 +11,8 @@
 
 사용: .venv/bin/python analysis/preprocess.py
 """
-import json, re
+import io, json, re
+from contextlib import redirect_stdout
 from pathlib import Path
 import pandas as pd
 import build_clean as bc
@@ -56,10 +57,19 @@ CONDS = {  # 규칙 4를 볼 조건 칸
        for s in ("crawl_central_policy", "crawl_seoul_policy", "crawl_gu_policy")},
 }
 SEOUL = {  # 규칙 1: 행 → 서울(또는 전국 포함) 대상인지
-    "youthcenter_policy": lambda r: any(str(z).startswith("11") for z in (r["zipCd"] or [])),
+    "youthcenter_policy": lambda r: any(str(z).startswith("11") for z in (r["zipCd"] if isinstance(r["zipCd"], list) else [])),
     "work24_training": lambda r: str(r["address"] or "").startswith("서울"),
     "crawl_space": lambda r: str(r["위치"] or "").startswith("서울"),
 }
+OTHER_METRO = (  # 전국으로 잘못 적힌 타 지자체 정책을 걸러낼 광역지자체 정식 명칭
+    "부산광역시", "대구광역시", "인천광역시", "광주광역시", "대전광역시", "울산광역시", "세종특별자치시",
+    "경기도", "강원특별자치도", "강원도", "충청북도", "충청남도",
+    "전북특별자치도", "전라북도", "전라남도", "전남광주통합특별시", "경상북도", "경상남도", "제주특별자치도",
+)
+OPEN_TEXT_COLS = ("plcyNm", "plcyExplnCn", "plcySprtCn", "plcyAplyMthdCn", "addAplyQlfcCndCn", "ptcpPrpTrgtCn", "etcMttrCn")
+OPEN_OTHER = re.compile(
+    r"전국|수도권|워케이션|(?<!기)타\s*(?:지역|시\s*[·ㆍ.]?\s*[도군])|(?<![해제과])외지|(?<![제해])외\s*(?:지역\S*\s*)?거주|살아\s*보기|귀농|귀촌|귀환"
+)
 
 DATE_RE = re.compile(r"((?:19|20|99)\d{2})[-.\s]*(\d{1,2})[-.\s]*(\d{1,2})")
 
@@ -107,6 +117,21 @@ def to_list(v, sep=","):
     return items or None
 
 
+def _str(v):
+    return v if isinstance(v, str) else ""
+
+
+def is_wrong_region(r):
+    """전국(10개 시도 이상)으로 적혔지만 타 광역지자체 주관이고 타지역 개방 표현이 없는 정책인가."""
+    zips = r.get("zipCd") if isinstance(r.get("zipCd"), list) else []
+    if len({str(z)[:2] for z in zips if len(str(z)) >= 2}) < 10:
+        return False
+    org = _str(r.get("sprvsnInstCdNm"))
+    if not any(m in org for m in OTHER_METRO):
+        return False
+    return not OPEN_OTHER.search(" ".join(_str(r.get(c)) for c in OPEN_TEXT_COLS))
+
+
 def prep(name, df):
     df = df.copy()
     always = pd.Series(False, index=df.index)
@@ -144,6 +169,14 @@ def prep(name, df):
         df["상시"] = always
     if name in SEOUL:
         df = df[df.apply(SEOUL[name], axis=1)]
+    if name == "youthcenter_policy" and len(df):
+        drop = df.apply(is_wrong_region, axis=1)
+        if drop.any():
+            removed = df[drop]
+            print(f"[youthcenter_policy] 타 지자체 오기재 {len(removed)}건 제외")
+            for _, row in removed.iterrows():
+                print(f"  - {_str(row.get('plcyNm'))} ({_str(row.get('sprvsnInstCdNm'))})")
+            df = df[~drop]
     return df.reset_index(drop=True)
 
 
@@ -158,6 +191,23 @@ assert to_list("0013003, 0013010,해당없음") == ["0013003"]  # 제한없음 �
 _t = prep("youthcenter_policy", pd.DataFrame({"_key": ["a", "b"], "zipCd": ["11110,26110", "26110"], "jobCd": ["0013009", "0013010"],
           "aplyYmd": ["20260101 ~ 20261231", ""], "etcMttrCn": ["-", "www.x.kr"]}))
 assert len(_t) == 1 and _t.loc[0, "check_needed"] == ["jobCd"] and _t.loc[0, "zipCd"] == ["11110", "26110"] and pd.isna(_t.loc[0, "etcMttrCn"])
+_z10 = ",".join(f"{p}110" for p in ("11", "26", "27", "28", "29", "30", "31", "36", "41", "43"))
+_z9 = ",".join(f"{p}110" for p in ("11", "26", "27", "28", "29", "30", "31", "36", "41"))
+_buf = io.StringIO()
+with redirect_stdout(_buf):
+    _r = prep("youthcenter_policy", pd.DataFrame({
+        "_key": ["drop", "z9", "open_nat", "open_etc", "open_out", "sejong_hall", "korail", "title_only", "nan_row"],
+        "zipCd": [_z10, _z9, _z10, _z10, _z10, _z10, _z10, _z10, _z10],
+        "sprvsnInstCdNm": ["전라남도", "전라남도", "경상북도 의성군", "전남광주통합특별시", "세종특별자치시", "세종문화회관", "한국철도공사", "교육부", None],
+        "plcyNm": ["전남 청년수당", "9개시도 정책", "귀촌 지원", "한달 살아보기", "청년 정착", "문화패스", "철도할인", "경기도 장학금", None],
+        "plcyExplnCn": ["도민 대상", "도민 대상", None, None, "세종 외 거주 청년 가능", None, None, "장학금", float("nan")],
+    }))
+assert _r["_key"].tolist() == ["z9", "open_nat", "open_etc", "open_out", "sejong_hall", "korail", "title_only", "nan_row"]
+assert "1건 제외" in _buf.getvalue() and "전남 청년수당" in _buf.getvalue() and "전라남도" in _buf.getvalue()
+for _txt in ("수도권 청년", "충남 워케이션", "경북 외 지역에 거주", "타 시·도", "타시군"):
+    assert not is_wrong_region({"zipCd": _z10.split(","), "sprvsnInstCdNm": "충청남도", "plcyExplnCn": _txt})
+for _txt in ("기타 지역", "해외지원", "제외지역"):
+    assert is_wrong_region({"zipCd": _z10.split(","), "sprvsnInstCdNm": "충청남도", "plcyExplnCn": _txt})
 
 
 def main():

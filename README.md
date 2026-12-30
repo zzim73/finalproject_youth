@@ -67,9 +67,11 @@ cd backend && ./gradlew bootRun                         # http://localhost:8080 
 
 모든 공고는 공통 목록 `item`에 한 줄씩 들어가고, 상세 표와 `item_id`로 이어진다.
 
+온통청년에 없는 현금 지원은 보조금24에서 사람이 공고를 확인하고 골라 `data/gov24_policy.csv`에 둔다(저장소에는 없음, 따로 전달). `load.py`가 온통청년 정책과 같이 `policy`에 넣고, 이 파일이 없으면 멈춘다. 번호는 `보조금24 수정일 8자리 + 서비스ID`, 목록 칸은 `|`로 나눈다.
+
 ```bash
 .venv/bin/python analysis/pipeline.py            # API 수집 → 정제 → 1차 → 2차 → data/final (DB 넣을 모양)
-.venv/bin/python analysis/load.py                # data 를 DB에 넣기 (.env 의 DATABASE_URL)
+.venv/bin/python analysis/load.py                # data 를 DB에 넣고, 새 현금 정책은 AI가 누가 받는지 적기 (.env 의 DATABASE_URL, OPENAI_API_KEY)
 .venv/bin/python -m uvicorn review_app:app --app-dir analysis --port 8100   # 검토 화면 http://localhost:8100
 ```
 
