@@ -149,13 +149,27 @@ class ThreadFormTest {
     }
 
     @Test
+    void HWP는_HWPX도_함께_보관하고_Python에는_원본만_보낸다() throws Exception {
+        Path hwp = folder.resolve("sample.hwp");
+        HwpConverterUnitTest.sample(hwp);
+        upload(me, file("공고문.pdf"), new MockMultipartFile("files", "신청서.HWP", null, Files.readAllBytes(hwp))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.files.length()").value(2));
+
+        String place = db.sql("select file_url from thread_doc where thread_id = ?").param(thread).query(String.class).single();
+        try (var kept = Files.list(folder.resolve(place))) {
+            assertThat(kept.map(p -> p.getFileName().toString())).containsExactlyInAnyOrder("1.pdf", "2.hwp", "2.hwpx");
+        }
+        assertThat(gotBody.split("name=\"files\"", -1)).hasSize(3); // 올린 파일 두 개뿐
+    }
+
+    @Test
     void 다시_올리면_예전_결과와_답과_초안을_비운다() throws Exception {
         upload(me, file("a.hwp")).andExpect(status().isOk());
-        db.sql("insert into thread_doc (thread_id, version, doc_type, content) values (?, 1, 'ANSWERS', '{}'), (?, 1, 'DRAFT', '{}')").params(thread, thread).update();
+        db.sql("insert into thread_doc (thread_id, version, doc_type, content) values (?, 1, 'ANSWERS', '{}'), (?, 1, 'DRAFT', '{}'), (?, 1, 'SPOTS', '{}')").params(thread, thread, thread).update();
 
         code = 502; // 읽기에 실패하면 예전 것을 그대로 둔다
         upload(me, file("b.hwp")).andExpect(status().isBadGateway());
-        assertThat(types()).containsExactlyInAnyOrder("FORM", "ANSWERS", "DRAFT");
+        assertThat(types()).containsExactlyInAnyOrder("FORM", "ANSWERS", "DRAFT", "SPOTS");
 
         code = 200;
         reply = FORM.replace("성명", "이름");

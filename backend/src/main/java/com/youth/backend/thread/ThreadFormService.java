@@ -95,11 +95,11 @@ public class ThreadFormService {
         }
     }
 
-    /** 새 양식은 칸 번호가 새로 매겨지므로, 예전 양식과 거기에 적은 답, 초안을 함께 비운다 */
+    /** 새 양식은 칸 번호가 새로 매겨지므로, 예전 양식과 거기에 적은 답, 초안, 써넣을 자리를 함께 비운다 */
     private void replace(Long userId, Long threadId, String form, String saved) {
         threads.lockUser(userId); // 답을 저장하는 중이면 끝난 뒤에 바꾼다
         DocThread thread = requireMine(userId, threadId);
-        docs.deleteTypes(threadId, List.of(ThreadDoc.FORM, ThreadDoc.ANSWERS, ThreadDoc.DRAFT, ThreadDoc.CHAT));
+        docs.deleteTypes(threadId, List.of(ThreadDoc.FORM, ThreadDoc.ANSWERS, ThreadDoc.DRAFT, ThreadDoc.CHAT, ThreadDoc.SPOTS));
         docs.save(new ThreadDoc(threadId, ThreadDoc.FORM, 1, form, saved));
         thread.touch();
         threads.save(thread);
@@ -126,18 +126,26 @@ public class ThreadFormService {
         return out;
     }
 
-    private static String kind(String name) {
+    /** 원본을 둔 폴더. 보관하지 않은 예전 양식이면 null */
+    Path folder(String saved) {
+        return saved == null ? null : folder.resolve(saved);
+    }
+
+    static String kind(String name) {
         int dot = name.lastIndexOf('.');
         return dot < 0 ? "" : name.substring(dot + 1).toLowerCase(Locale.ROOT);
     }
 
-    /** 원본을 git에서 제외된 폴더에 둔다. 올린 이름을 경로로 쓰면 다른 폴더에 저장될 수 있어 1.hwp처럼 새로 짓는다 */
+    /** 원본을 git에서 제외된 폴더에 두고, HWP는 채워서 줄 수 있게 HWPX도 만들어 둔다. 올린 이름을 경로로 쓰면 다른 폴더에 저장될 수 있어 1.hwp처럼 새로 짓는다 */
     private String keep(Long threadId, List<Upload> files) {
         String place = threadId + "/" + UUID.randomUUID();
         try {
             Path to = Files.createDirectories(folder.resolve(place));
-            for (int i = 0; i < files.size(); i++)
-                Files.write(to.resolve((i + 1) + "." + kind(files.get(i).name())), files.get(i).data());
+            for (int i = 0; i < files.size(); i++) {
+                String kind = kind(files.get(i).name());
+                Path file = Files.write(to.resolve((i + 1) + "." + kind), files.get(i).data());
+                if (kind.equals("hwp")) HwpConverter.convert(file); // 못 바꿔도 양식은 읽는다
+            }
             return place;
         } catch (IOException e) {
             log.error("양식 원본 보관 실패: {}", e.getClass().getSimpleName());

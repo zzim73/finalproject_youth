@@ -4,6 +4,7 @@ import com.youth.backend.thread.ThreadDtos.AnswersRequest;
 import com.youth.backend.thread.ThreadDtos.AnswersSaved;
 import com.youth.backend.thread.ThreadDtos.ConfirmRequest;
 import com.youth.backend.thread.ThreadDtos.Confirmed;
+import com.youth.backend.thread.ThreadDtos.FileList;
 import com.youth.backend.thread.ThreadDtos.OpenRequest;
 import com.youth.backend.thread.ThreadDtos.OpenResponse;
 import com.youth.backend.thread.ThreadDtos.ThreadDetail;
@@ -12,6 +13,8 @@ import com.youth.backend.thread.ThreadDtos.WriteRequest;
 import com.youth.backend.thread.ThreadDtos.WriteResult;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -27,6 +30,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 import tools.jackson.databind.JsonNode;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 /** 창구: 문서 작성 스레드 (로그인한 사람만). 회원 번호는 세션에서만 꺼낸다 */
@@ -37,12 +41,15 @@ public class ThreadController {
     private final ThreadFormService forms;
     private final ThreadAnswerService answers;
     private final ThreadDraftService drafts;
+    private final ThreadFileService files;
 
-    public ThreadController(ThreadService threads, ThreadFormService forms, ThreadAnswerService answers, ThreadDraftService drafts) {
+    public ThreadController(ThreadService threads, ThreadFormService forms, ThreadAnswerService answers, ThreadDraftService drafts,
+                            ThreadFileService files) {
         this.threads = threads;
         this.forms = forms;
         this.answers = answers;
         this.drafts = drafts;
+        this.files = files;
     }
 
     /** 새로 만들면 201, 이미 있던 스레드를 열면 200 */
@@ -108,5 +115,20 @@ public class ThreadController {
     @PostMapping("/{id:\\d{1,18}}/confirm")
     Confirmed confirm(@AuthenticationPrincipal Long userId, @PathVariable Long id, @Valid @RequestBody ConfirmRequest request) {
         return answers.confirm(userId, id, request.updatedAt());
+    }
+
+    /** 올린 양식마다 채워서 받을 수 있는지와 못 채운 칸 */
+    @GetMapping("/{id:\\d{1,18}}/files")
+    FileList files(@AuthenticationPrincipal Long userId, @PathVariable Long id) {
+        return files.list(userId, id);
+    }
+
+    /** 값과 초안을 채운 HWPX 받기. 승인한 뒤에만 된다. no는 올린 순서(1부터) */
+    @GetMapping("/{id:\\d{1,18}}/files/{no:\\d{1,2}}")
+    ResponseEntity<byte[]> file(@AuthenticationPrincipal Long userId, @PathVariable Long id, @PathVariable int no) {
+        var file = files.download(userId, id, no);
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType("application/hwp+zip"))
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(file.name(), StandardCharsets.UTF_8).build().toString())
+                .body(file.file());
     }
 }

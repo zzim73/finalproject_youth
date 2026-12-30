@@ -57,6 +57,18 @@ class ThreadDtos {
     record WriteResult(OffsetDateTime updatedAt, JsonNode answers, JsonNode draft, String reply) {
     }
 
+    /** 양식 파일 하나. ready가 false면 message가 까닭. filled는 채운 칸 수 */
+    record FileRow(int no, String name, boolean ready, String message, int filled) {
+    }
+
+    /** 어느 파일에도 채우지 못한 칸. why는 NO_VALUE(적은 값이 없음)나 NO_SPOT(값은 있는데 자리를 못 찾음) */
+    record FileField(String fieldId, String form, String label, String why) {
+    }
+
+    /** status가 DONE(승인함)일 때만 받을 수 있다 */
+    record FileList(String status, List<FileRow> files, List<FileField> left) {
+    }
+
     /** 상세. 양식을 올리기 전이면 form, 저장하기 전이면 answers가 null. profile은 아직 적지 않은 칸에 미리 넣어 줄 값, drafts는 최근 것부터, chat은 초안을 고치며 주고받은 말(없으면 null) */
     record ThreadDetail(Long threadId, String itemId, String threadType, String title, String status,
                         OffsetDateTime createdAt, OffsetDateTime updatedAt, JsonNode form, JsonNode answers,

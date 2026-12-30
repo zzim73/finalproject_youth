@@ -354,7 +354,7 @@ public class ThreadDraftService {
     }
 
     /** 고른 유형이 내지 않는 서식의 이름. 유형을 고르지 않았으면 없다 */
-    private static Set<String> otherForms(JsonNode form, String type) {
+    static Set<String> otherForms(JsonNode form, String type) {
         Set<String> out = new HashSet<>();
         if (type.isEmpty()) return out;
         for (JsonNode f : form.path("forms")) {

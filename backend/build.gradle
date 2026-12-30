@@ -23,6 +23,11 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-security'
     implementation 'org.springframework.boot:spring-boot-starter-validation'
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
+    // HWP를 HWPX로 바꾸기 (문서 스레드). hwp2hwpx는 Maven Central에 없어 커밋 2d63dac을 빌드해 libs에 둔다
+    // https://github.com/neolord0/hwp2hwpx (셋 다 Apache-2.0)
+    implementation 'kr.dogfoot:hwplib:1.1.10'
+    implementation 'kr.dogfoot:hwpxlib:1.0.9'
+    implementation files('libs/hwp2hwpx-2d63dac.jar')
     runtimeOnly 'org.postgresql:postgresql'
     testImplementation 'org.springframework.boot:spring-boot-starter-data-jpa-test'
     testImplementation 'org.springframework.boot:spring-boot-starter-security-test'
