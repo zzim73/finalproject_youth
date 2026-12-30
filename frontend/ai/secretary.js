@@ -81,6 +81,43 @@ root.innerHTML = `
   .opts select, .opts input { height: 40px; padding: 0 10px; border: 1px solid #c5cff3; border-radius: 10px; background: #fff; color: #222; font-size: 16px; }
   .opts input { width: 130px; }
 
+  .benefits { margin-bottom: 12px; }
+  .b-box { margin-top: 14px; border: 1px solid #4a63d9; border-radius: 14px; overflow: hidden; background: #fff; }
+  .b-head { display: flex; justify-content: space-between; gap: 8px; padding: 11px 14px; background: #4a63d9; color: #fff; font-size: 14px; font-weight: 700; line-height: 20px; }
+  .b-box.check { border-color: #ecd9a8; }
+  .b-box.check .b-head { background: #fdf3d9; color: #7a5200; }
+  .b-box.period { border-color: #d3d8e4; }
+  .b-box.period .b-head { background: #e9ecf3; color: #4a5168; }
+  .b-box.special { border-color: #e6e8ee; background: none; } /* 특별한 상황인 분만 받는 지원은 연하게 */
+  .b-box.special .b-head { color: #666; background: none; font-size: 13px; font-weight: 400; cursor: pointer; }
+  .b-box.special .b-title, .b-box.special .b-amount { color: #666; font-weight: 500; }
+  .b-cat { padding: 12px 14px 2px; color: #666; font-size: 12px; font-weight: 600; line-height: 17px; }
+  .b-item + .b-cat { border-top: 1px solid #e0e5f5; }
+  .b-item + .b-item { border-top: 1px solid #eef1fa; }
+  .b-item > summary { display: block; position: relative; padding: 10px 34px 10px 14px; cursor: pointer; overflow-wrap: anywhere; }
+  .b-item > summary:hover { background: #f5f7fd; }
+  .b-item > summary:focus-visible, .b-head:focus-visible { outline-offset: -2px; } /* 박스 밖으로 잘리지 않게 */
+  .b-item > summary::-webkit-details-marker, .b-head::-webkit-details-marker { display: none; }
+  .b-item > summary::after { content: ''; position: absolute; top: 16px; right: 16px; width: 7px; height: 7px; border: solid #8a94b8; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+  .b-item[open] > summary::after { top: 20px; transform: rotate(225deg); }
+  .b-title, .b-amount, .b-org { display: block; }
+  .b-title { color: #222; font-size: 14px; font-weight: 600; line-height: 20px; }
+  .b-amount { margin-top: 3px; color: #3d54c4; font-size: 15px; font-weight: 700; line-height: 21px; }
+  .b-amount.none { color: #666; font-size: 13px; font-weight: 400; }
+  .b-org { margin-top: 3px; color: #666; font-size: 12px; line-height: 17px; }
+  .b-body { padding: 10px 14px 12px; border-top: 1px dashed #e0e5f5; font-size: 13px; line-height: 19px; }
+  .b-support { color: #333; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .b-docs { margin-top: 8px; padding-top: 8px; border-top: 1px dashed #e0e5f5; }
+  .b-docs + .b-docs { margin-top: 2px; padding-top: 0; border: 0; }
+  .b-checks { margin-top: 8px; padding-left: 16px; color: #444; font-size: 12px; line-height: 18px; }
+  .b-checks li { margin-top: 4px; overflow-wrap: anywhere; }
+  .b-ev { margin-top: 2px; color: #666; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .b-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .b-acts button { padding: 6px 12px; border: 1px solid #c5cff3; border-radius: 16px; background: #fff; color: #3d54c4; font-size: 12px; line-height: 16px; }
+  .b-acts button:hover { background: #eef1fc; }
+  .b-acts .main { border-color: #4a63d9; background: #4a63d9; color: #fff; }
+  .b-acts .main:hover { background: #3d54c4; }
+
   form[inert] { opacity: .6; }
   form { display: flex; gap: 8px; margin: 0 14px 14px; padding: 6px 6px 6px 18px; border: 1px solid #d5dcf5; border-radius: 28px; background: #fff; }
   form:focus-within { border-color: #4a63d9; }
@@ -88,6 +125,11 @@ root.innerHTML = `
   input::placeholder { color: #757575; font-size: 14px; }
   form button { width: 42px; height: 42px; border-radius: 50%; background: #4a63d9; color: #fff; }
   form button:disabled { opacity: .5; cursor: default; }
+  form #more { margin-left: -12px; background: none; color: #4a63d9; }
+  form #more:hover:enabled, form #more[aria-expanded=true] { background: #eef1fc; }
+  #menu { position: absolute; left: 14px; bottom: 78px; display: grid; min-width: 210px; padding: 6px; border: 1px solid #d5dcf5; border-radius: 14px; background: #fff; box-shadow: 0 6px 20px #0000002b; }
+  #menu button { padding: 11px 12px; border-radius: 9px; font-size: 14px; line-height: 20px; text-align: left; }
+  #menu button:hover { background: #eef1fc; }
   form svg { display: block; margin: auto; width: 20px; }
 </style>
 <button id="open" type="button" aria-label="몽땅 비서 열기"><span>새 공고·마감, <b>먼저 알려 드릴까요?</b></span><img src="/ai/assets/ai.gif" alt=""></button>
@@ -102,14 +144,17 @@ root.innerHTML = `
     <div id="count"><span></span><progress aria-label="프로필 질문 진행"></progress></div>
   </div>
   <div id="log" aria-live="polite"><p class="msg">안녕하세요! 저는 몽땅 비서예요.</p></div>
+  <div id="menu" role="group" aria-label="더 보기" hidden></div>
   <form>
+    <button id="more" type="button" aria-label="더 보기" aria-expanded="false" aria-controls="menu" hidden><svg viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg></button>
     <input name="message" aria-label="비서에게 보낼 말" placeholder="메시지를 입력해 주세요" maxlength="2000" autocomplete="off" required>
-    <button aria-label="보내기"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 16V4M5 9l5-5 5 5"/></svg></button>
+    <button id="send" aria-label="보내기"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 16V4M5 9l5-5 5 5"/></svg></button>
   </form>
 </section>`;
 
 const $ = (id) => root.getElementById(id);
 const form = root.querySelector('form');
+const busy = () => form.inert || $('send').disabled; // 프로필을 적는 중이거나 앞의 답을 기다리는 중
 
 // Spring에 부탁하기. 쿠키(손목밴드)를 같이 보내고, GET이 아니면 암호 쪽지(CSRF)도 붙인다
 async function request(method, path, body) {
@@ -167,17 +212,39 @@ function toggle(open) {
   $('panel').hidden = !open;
   $('open').hidden = open;
   if (!open) return $('open').focus();
-  (form.inert ? root.querySelector('.opts button, .opts select') : form.message)?.focus();
+  (form.inert ? [...root.querySelectorAll('.opts')].at(-1)?.querySelector('button, select') : form.message)?.focus(); // 맨 아래가 지금 묻는 것
   start();
 }
 $('open').addEventListener('click', () => toggle(true));
 $('close').addEventListener('click', () => toggle(false));
-$('panel').addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.isComposing) toggle(false); });
+$('panel').addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || e.isComposing) return;
+  if ($('menu').hidden) return toggle(false);
+  openMenu(false);
+  $('more').focus();
+});
+
+// + 버튼: 잘못 누르면 대화가 멈추는 프로필 고치기는 대화 안에 두지 않고 여기에 모은다
+function openMenu(open) {
+  $('menu').hidden = !open;
+  $('more').setAttribute('aria-expanded', open);
+  if (!open) return;
+  const left = empty();
+  const item = (text, run) => button(text, () => { openMenu(false); say(text, 'me'); run(); });
+  $('menu').replaceChildren(
+    item('맞는 지원금 보기', showBenefits),
+    ...(left.length ? [item(`안 적은 ${left.length}개 답하기`, () => register(left, true))] : []),
+    item('프로필 고치기', () => register([], true)),
+  );
+  $('menu').firstChild.focus();
+}
+$('more').addEventListener('click', () => openMenu($('menu').hidden));
+$('panel').addEventListener('click', (e) => { if (!e.target.closest('#menu, #more')) openMenu(false); });
 
 form.addEventListener('submit', (e) => {
   e.preventDefault();
   const message = form.message.value.trim();
-  if (!message || form.querySelector('button').disabled) return;
+  if (!message || busy()) return;
   form.reset();
   say(message, 'me');
   send({ message });
@@ -242,8 +309,8 @@ function trail(answer) {
 
 // 비서에게 보내고 답을 보여 준다. wait는 답이 올 때까지 점과 함께 보여 줄 말
 async function send(body, wait = '') {
-  const button = form.querySelector('button');
-  button.disabled = true;
+  openMenu(false);
+  $('send').disabled = $('more').disabled = true; // 답하는 동안 프로필 고치기가 끼어들지 않게
   const answer = say(wait);
   const dots = Object.assign(document.createElement('span'), { className: 'dots', role: 'img', ariaLabel: '답을 준비하는 중' });
   dots.append(...[1, 2, 3].map(() => document.createElement('i')));
@@ -260,9 +327,10 @@ async function send(body, wait = '') {
     work.end();
     explain(answer, err);
   }
-  button.disabled = false;
+  $('send').disabled = $('more').disabled = false;
   answer.scrollIntoView({ block: 'nearest' });
   if (data?.choices?.length) choose(data.choices);
+  if (data?.benefits) await showBenefits();
 }
 
 // 비서가 준 버튼들. 누르면 그 정책 번호와 할 일(서류 찾기·소개)을 보낸다
@@ -274,7 +342,7 @@ function choose(choices) {
   const pick = (text) => { box.remove(); say(text, 'me'); };
   for (const c of choices) {
     box.append(button(c.label, () => {
-      if (form.querySelector('button').disabled) return; // 앞의 답을 기다리는 중
+      if (busy()) return;
       pick(c.label);
       send({ message: c.label, policyNo: c.no, want: c.want }, c.want === '서류' ? '서류를 찾는 중이에요. 1분 넘게 걸릴 수도 있어요. ' : '');
     }));
@@ -324,11 +392,113 @@ function showDocs({ docs, note, urls, no }) {
   $('log').append(box);
 }
 
+let benefitsBox;
+
+// 내 프로필에 맞는, 돈을 받거나 돌려받는 지원금을 하나씩 금액과 함께 보여 준다. 다시 부르면 앞의 목록을 지우고 새로 그린다
+async function showBenefits() {
+  benefitsBox?.remove();
+  const box = Object.assign(document.createElement('div'), { className: 'benefits' });
+  benefitsBox = box;
+  const summary = Object.assign(document.createElement('p'), { className: 'msg', textContent: '맞는 지원금을 찾는 중이에요.' });
+  box.append(summary);
+  $('log').append(box);
+  $('log').scrollTop = $('log').scrollHeight;
+  let list;
+  try {
+    list = await api('GET', '/api/assistant/benefits');
+  } catch (err) {
+    if (benefitsBox === box) explain(summary, err);
+    return;
+  }
+  if (benefitsBox !== box) return; // 그 사이 다시 불렀으면 옛 결과는 버린다
+
+  const missing = [!draft.birthDate && '생년월일', !draft.regionSido && '사는 곳'].filter(Boolean);
+  const tip = missing.length ? `\n${missing.join('과 ')}을 적으면 더 정확하게 골라 드려요.` : '';
+  if (!list.length) {
+    summary.textContent = '지금 볼 수 있는 지원금이 없어요.' + tip;
+    return;
+  }
+  summary.textContent = '돈을 받거나 돌려받는 지원금만 모았어요. 정책에 적힌 조건과 프로필만 비교한 결과라서, 신청하기 전에 공고를 꼭 확인해 주세요.' + tip;
+  const usual = list.filter((b) => !b.special);
+  const known = usual.filter((b) => b.periodKnown !== false);
+  const unknown = usual.filter((b) => b.periodKnown === false);
+  const matched = known.filter((b) => b.matched);
+  const needCheck = known.filter((b) => !b.matched);
+  const special = list.filter((b) => b.special);
+  renderBenefitBox(box, '적힌 조건에 맞아요', matched, 'match');
+  renderBenefitBox(box, '조건을 더 확인해 보세요', needCheck, 'check');
+  renderBenefitBox(box, '신청 기간을 확인해 보세요', unknown, 'period');
+  renderBenefitBox(box, '특별한 상황인 분만 받아요', special, 'special');
+  summary.scrollIntoView({ block: 'start' });
+}
+
+// 분류마다 박스 하나. 안에서는 분야(일자리·주거…)끼리 모은다. 특별한 상황은 대부분 해당이 없어서 접어 둔다
+function renderBenefitBox(box, title, items, kind) {
+  if (!items.length) return;
+  const folded = kind === 'special';
+  const wrap = Object.assign(document.createElement(folded ? 'details' : 'section'), { className: 'b-box ' + kind, ariaLive: 'off' }); // 목록을 한꺼번에 읽어 주지 않게
+  const head = Object.assign(document.createElement(folded ? 'summary' : 'h3'), { className: 'b-head' });
+  head.append(...[title, `${items.length}개${folded ? ' 보기' : ''}`].map((textContent) => Object.assign(document.createElement('span'), { textContent })));
+  wrap.append(head);
+  for (const name of new Set(items.map((b) => b.group))) {
+    wrap.append(Object.assign(document.createElement('h4'), { className: 'b-cat', textContent: name }), ...items.filter((b) => b.group === name).map(renderBenefitItem));
+  }
+  box.append(wrap);
+}
+
+const NO_DOCS = { 서류필요없음: '따로 낼 서류가 없다고 나와요.', 신청하는정책아님: '직접 신청하는 정책이 아닌 것 같다고 나와요.' };
+
+function renderBenefitItem(b) {
+  const item = Object.assign(document.createElement('details'), { className: 'b-item' });
+  const sum = document.createElement('summary');
+  const line = (className, textContent) => sum.append(Object.assign(document.createElement('span'), { className, textContent }));
+  line('b-title', b.title);
+  line(b.amount ? 'b-amount' : 'b-amount none', b.amount || '금액은 공고에서 확인해 주세요');
+  if (b.org) line('b-org', b.org);
+  const body = Object.assign(document.createElement('div'), { className: 'b-body' });
+  if (b.periodKnown === false) body.append(Object.assign(document.createElement('p'), {
+    className: 'b-support',
+    textContent: '신청 기간을 확인하지 못했어요. 이미 끝났을 수도 있으니 아래 버튼으로 공고를 확인해 주세요.',
+  }));
+  if (b.support) body.append(Object.assign(document.createElement('p'), { className: 'b-support', textContent: b.support }));
+  const noDocs = NO_DOCS[b.docStatus];
+  for (const text of noDocs ? [noDocs]
+    : b.docs ? ['제출 서류: ' + b.docs]
+    : ['어떤 서류가 필요한지는 아직 몰라요.', b.how && '신청 방법: ' + b.how]) {
+    if (text) body.append(Object.assign(document.createElement('p'), { className: 'b-support b-docs', textContent: text }));
+  }
+  if (b.checks?.length) {
+    const ul = Object.assign(document.createElement('ul'), { className: 'b-checks' });
+    for (const c of b.checks) {
+      const li = document.createElement('li');
+      li.append(Object.assign(document.createElement('div'), { textContent: `${c.condition}: ${c.reason}` }));
+      if (c.evidence) li.append(Object.assign(document.createElement('p'), { className: 'b-ev', textContent: c.evidence }));
+      ul.append(li);
+    }
+    body.append(ul);
+  }
+  const acts = Object.assign(document.createElement('div'), { className: 'b-acts' });
+  const askBenefit = (want, label) => () => {
+    if (busy()) return;
+    const msg = `${b.title} ${label}`;
+    say(msg, 'me');
+    send({ message: msg, policyNo: b.policyNo, want }, want === '서류' ? '서류를 찾는 중이에요. 1분 넘게 걸릴 수도 있어요. ' : '');
+  };
+  const find = noDocs ? '확인한 공고 보기' : b.docs ? '양식 찾기' : '신청 방법과 서류 확인하기';
+  acts.append(button('자세히 보기', askBenefit('소개', '자세히 보기')), button(find, askBenefit('서류', find), noDocs ? '' : 'main'));
+  body.append(acts);
+  item.append(sum, body);
+  return item;
+}
+
 // ---------- 버튼으로 답 받기 ----------
+const STOP = Symbol('그만하기');
+let canStop = false; // 프로필을 고치는 동안에만 질문마다 '그만하기'를 붙인다
+
 // 묻고 나서 답을 누를 때까지 기다린다. fill이 버튼을 채우고, done(보여 줄 말, 값)을 부르면 끝. 건너뛰면 null
 function ask(question, fill, skip) {
   say(question);
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const box = document.createElement('div');
     box.className = 'opts';
     box.setAttribute('role', 'group');
@@ -336,6 +506,7 @@ function ask(question, fill, skip) {
     const done = (text, value) => { box.remove(); say(text, 'me'); resolve(value); };
     fill(box, done);
     if (skip) box.append(button(skip, () => done(skip, null), 'skip'));
+    if (canStop) box.append(button('그만하기', () => { box.remove(); say('그만하기', 'me'); reject(STOP); }, 'skip'));
     $('log').append(box);
     $('log').scrollTop = $('log').scrollHeight;
     if (form.inert) box.querySelector('button, select').focus({ preventScroll: true });
@@ -486,10 +657,32 @@ async function save() {
   }
 }
 
-async function register(email, questions) {
+let email;
+
+// 프로필 묻기. stoppable이면 저장하기 전에 언제든 그만두고 대화로 돌아갈 수 있다
+async function register(questions, stoppable = false) {
+  const before = { ...draft };
+  canStop = stoppable;
   form.inert = true; // 고르는 동안에는 아래 입력칸을 잠근다. 말로 답하는 건 AI를 붙일 때
   form.message.placeholder = '위에서 골라 주세요';
   $('steps').hidden = false;
+  try {
+    await fillProfile(questions);
+  } catch (err) {
+    if (err !== STOP) throw err;
+    draft = before;
+    say('그만뒀어요. 프로필은 바뀌지 않았어요.');
+    return;
+  } finally {
+    canStop = false;
+    $('steps').hidden = true;
+    form.inert = false;
+    form.message.placeholder = '메시지를 입력해 주세요';
+  }
+  await showBenefits();
+}
+
+async function fillProfile(questions) {
   for (const [i, q] of questions.entries()) {
     step(1, i + 1, questions.length);
     await q.ask('건너뛰기');
@@ -504,14 +697,12 @@ async function register(email, questions) {
     step(1);
     await QUESTIONS[i].ask('비워 두기');
   }
+  canStop = false; // 이미 저장했다
   step(3);
   say('프로필을 저장했어요.');
   draft.emailAlert = await pickOne(`조건에 맞는 새 공고와 마감을 ${email} 메일로 알려 드릴까요?`, ['받을게요', '안 받을래요']) === '받을게요';
   while (!(await save())) await pickOne('다시 해 볼까요?', ['다시 저장하기']);
   say(draft.emailAlert ? '좋아요! 메일 보내기는 아직 준비 중이에요. 준비되면 그때부터 보내 드릴게요.' : '알겠어요. 메일은 보내지 않을게요.');
-  $('steps').hidden = true;
-  form.inert = false;
-  form.message.placeholder = '메시지를 입력해 주세요';
 }
 
 let started = false;
@@ -527,17 +718,15 @@ async function start() {
     started = false; // 다시 열면 다시 해 본다
     return;
   }
+  email = me.email;
   say(me.nickname + '님으로 로그인됨', 'note').classList.remove('msg');
   if (!me.hasProfile) {
     say('맞는 공고를 찾으려면 몇 가지만 알려 주세요. 자격을 볼 때 필요한 것만 물어요.\n모르거나 말하기 싫은 건 건너뛰어도 돼요. 주민번호는 묻지 않아요.');
-    await register(me.email, QUESTIONS);
+    await register(QUESTIONS);
   }
-  for (;;) {
-    const left = empty();
-    const more = `안 적은 ${left.length}개 답하기`;
-    const pick = await pickOne('프로필은 언제든 고칠 수 있어요.', left.length ? [more, '프로필 고치기'] : ['프로필 고치기'], null, more);
-    await register(me.email, pick === more ? left : []);
-  }
+  $('more').hidden = false;
+  say('맞는 지원금 보기와 프로필 고치기는 아래 + 버튼에 있어요.');
+  benefitsBox?.scrollIntoView({ block: 'start' }); // 방금 프로필을 적고 받은 목록이 있으면 그것부터 보이게
 }
 
 // 로그인돼 있으면 위쪽 '로그인' 글자를 닉네임으로. 누르면 가는 곳(로그아웃이 있는 화면)은 그대로

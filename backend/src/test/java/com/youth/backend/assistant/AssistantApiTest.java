@@ -110,6 +110,7 @@ class AssistantApiTest {
         talk("{\"message\":\"월세\",\"policyNo\":\"20260101\",\"want\":\"소개\"}").andExpect(status().isOk());
         assertThat(gotBody).contains("\"policyNo\":\"20260101\"", "\"want\":\"소개\"");
 
+        talk("{\"message\":\"월세\",\"policyNo\":\"20261023O00086000001\",\"want\":\"소개\"}").andExpect(status().isOk()); // 보조금24 번호에는 영어도 있다
         gotBody = null;
         talk("{\"message\":\"월세\",\"policyNo\":\"1 or 1\"}").andExpect(status().isBadRequest());
         talk("{\"message\":\"월세\",\"policyNo\":\"1\",\"want\":\"삭제\"}").andExpect(status().isBadRequest());
