@@ -57,7 +57,34 @@ class HwpConverterUnitTest {
         Files.write(broken, java.util.Arrays.copyOf(all, all.length / 2));
         assertThat(HwpConverter.convert(broken)).isFalse();
 
-        assertThat(names()).containsExactly("1.hwp");
+        assertThat(names()).containsExactlyInAnyOrder("1.hwp", "1.hwp.failed");
+    }
+
+    @Test
+    void 실패한_HWP는_두_번째_hwpx_호출에서_재변환하지_않고_즉시_null을_준다() throws Exception {
+        Path hwp = Files.writeString(folder.resolve("1.hwp"), "양식");
+        assertThat(HwpConverter.hwpx(folder, 1)).isNull();
+        assertThat(names()).containsExactlyInAnyOrder("1.hwp", "1.hwp.failed");
+
+        sample(hwp); // 다시 변환한다면 이번에는 성공해서 1.hwpx가 생긴다
+        assertThat(HwpConverter.hwpx(folder, 1)).isNull();
+        assertThat(names()).containsExactlyInAnyOrder("1.hwp", "1.hwp.failed");
+        assertThat(HwpConverter.pending(folder, 1)).isFalse();
+    }
+
+    @Test
+    void 자리가_없어_못_바꾼_HWP는_실패로_표시하지_않고_다음에_바꾼다() throws Exception {
+        sample(folder.resolve("1.hwp"));
+        int all = HwpConverter.slots.drainPermits();
+        try {
+            assertThat(HwpConverter.hwpx(folder, 1)).isNull();
+            assertThat(names()).containsExactly("1.hwp");
+            assertThat(HwpConverter.pending(folder, 1)).isTrue();
+        } finally {
+            HwpConverter.slots.release(all);
+        }
+        assertThat(HwpConverter.hwpx(folder, 1)).isEqualTo(folder.resolve("1.hwpx"));
+        assertThat(HwpConverter.pending(folder, 1)).isFalse();
     }
 
     java.util.List<String> names() throws Exception {

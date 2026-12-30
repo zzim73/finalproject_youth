@@ -28,11 +28,26 @@ class HwpxFillerUnitTest {
             <hp:tc><hp:subList><hp:p><hp:run charPrIDRef="3"/><hp:linesegarray><hp:lineseg/></hp:linesegarray></hp:p></hp:subList></hp:tc></hp:tr></hp:tbl></hp:run></hp:p>\
             <hp:p><hp:run charPrIDRef="4"><hp:t>😀성명 :  </hp:t></hp:run><hp:run charPrIDRef="5"><hp:t>          (서명)</hp:t></hp:run><hp:linesegarray/></hp:p>\
             <hp:p><hp:run><hp:t>주소:   전화번호:</hp:t></hp:run></hp:p></hs:sec>""";
+    // 안내 글이 든 칸: 문단 1(칸 이름), 2~4(안내, 빈 줄, 예시), 5(밑줄 빈자리)
+    static final String GUIDE = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?><hs:sec xmlns:hs="urn:s" xmlns:hp="urn:p"><hp:p><hp:run charPrIDRef="0"><hp:tbl>\
+            <hp:tr><hp:tc><hp:subList><hp:p><hp:run charPrIDRef="0"><hp:t>지원동기</hp:t></hp:run></hp:p></hp:subList></hp:tc>\
+            <hp:tc><hp:subList><hp:p><hp:run charPrIDRef="1"><hp:t>자유롭게 </hp:t></hp:run><hp:run charPrIDRef="1"><hp:t>기술</hp:t></hp:run><hp:linesegarray/></hp:p>\
+            <hp:p><hp:run charPrIDRef="1"/></hp:p><hp:p><hp:run charPrIDRef="1"><hp:t>예) 이사</hp:t></hp:run></hp:p></hp:subList></hp:tc></hp:tr></hp:tbl></hp:run></hp:p>\
+            <hp:p><hp:run charPrIDRef="0"><hp:t>성명 : ____ (서명)</hp:t></hp:run></hp:p></hs:sec>""";
+    static final String WAS = "4c161b180f4fc270a2c21a4345e3e50a1f4d2eff98d7e3a98002bc64c3cd5725";
+    static final String HEADER = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?><hh:head xmlns:hh="urn:h"><hh:charProperties itemCnt="2"><hh:charPr id="0" textColor="#000000"/>\
+            <hh:charPr id="1" height="1100" textColor="#0000FF"><hh:italic/><hh:bold/></hh:charPr></hh:charProperties></hh:head>""";
     @TempDir Path folder;
 
     static void zip(Path to, String section) throws IOException {
+        zip(to, section, "<a/>");
+    }
+
+    static void zip(Path to, String section, String header) throws IOException {
         try (var zip = new ZipOutputStream(Files.newOutputStream(to))) {
-            for (var e : List.of(Map.entry("mimetype", "application/hwp+zip"), Map.entry("Contents/section0.xml", section), Map.entry("Contents/header.xml", "<a/>"))) {
+            for (var e : List.of(Map.entry("mimetype", "application/hwp+zip"), Map.entry("Contents/section0.xml", section), Map.entry("Contents/header.xml", header))) {
                 zip.putNextEntry(new ZipEntry(e.getKey()));
                 zip.write(e.getValue().getBytes(StandardCharsets.UTF_8));
                 zip.closeEntry();
@@ -80,6 +95,34 @@ class HwpxFillerUnitTest {
         assertThat(got.done()).hasSize(3);
         String xml = read(got.file()).get("Contents/section0.xml").replaceAll("<[^>]*>", "").replace("&#128512;", "😀");
         assertThat(xml).contains("😀성명 : 김가상     (서명)").endsWith("주소: 가상로 1  전화번호: 010");
+    }
+
+    @Test
+    void 안내_글을_지우고_보통_글자로_쓴다() throws Exception {
+        Path form = folder.resolve("1.hwpx");
+        zip(form, GUIDE, HEADER);
+        var got = HwpxFiller.fill(form, List.of(new Write(0, 2, null, null, "첫 줄\n둘째 줄", WAS), new Write(0, 5, 5, 10, "김가상")));
+        assertThat(got.done()).hasSize(2);
+        var files = read(got.file());
+        // 안내가 든 문단은 하나로 줄고, 그 뒤의 자리는 밀리지 않는다
+        assertThat(files.get("Contents/section0.xml"))
+                .contains("<hp:subList><hp:p><hp:run charPrIDRef=\"2\"><hp:t>첫 줄<hp:lineBreak/>둘째 줄</hp:t></hp:run><hp:run charPrIDRef=\"1\"/></hp:p></hp:subList>")
+                .contains("지원동기").contains("김가상").contains("(서명)").doesNotContain("자유롭게", "예) 이사", "_");
+        assertThat(files.get("Contents/header.xml")).isEqualTo(HEADER.replace("itemCnt=\"2\"", "itemCnt=\"3\"").replace("</hh:charProperties>",
+                "<hh:charPr height=\"1100\" id=\"2\" textColor=\"#000000\"><hh:bold/></hh:charPr></hh:charProperties>").replace("id=\"1\" height=\"1100\"", "height=\"1100\" id=\"1\""));
+    }
+
+    @Test
+    void 안내_글이_달라졌거나_다른_칸이면_지우지_않는다() throws Exception {
+        Path form = folder.resolve("1.hwpx");
+        zip(form, GUIDE, HEADER);
+        var got = HwpxFiller.fill(form, List.of(new Write(0, 2, null, null, "값", "다른 지문"), new Write(0, 3, null, null, "첫 문단이 아님", WAS),
+                new Write(0, 1, null, null, "칸 이름", WAS), new Write(0, 5, null, null, "표 밖", WAS), new Write(0, 2, null, null, " ", WAS)));
+        assertThat(got.done()).isEmpty();
+        assertThat(read(got.file()).get("Contents/section0.xml")).isEqualTo(GUIDE);
+        assertThat(read(got.file()).get("Contents/header.xml")).isEqualTo(HEADER);
+        zip(form, GUIDE); // 글자 모양을 모르면 색이 남으므로 그대로 둔다
+        assertThat(HwpxFiller.fill(form, List.of(new Write(0, 2, null, null, "값", WAS))).done()).isEmpty();
     }
 
     @Test

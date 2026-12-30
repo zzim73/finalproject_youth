@@ -42,14 +42,16 @@ public class ThreadController {
     private final ThreadAnswerService answers;
     private final ThreadDraftService drafts;
     private final ThreadFileService files;
+    private final ThreadSpotService spots;
 
     public ThreadController(ThreadService threads, ThreadFormService forms, ThreadAnswerService answers, ThreadDraftService drafts,
-                            ThreadFileService files) {
+                            ThreadFileService files, ThreadSpotService spots) {
         this.threads = threads;
         this.forms = forms;
         this.answers = answers;
         this.drafts = drafts;
         this.files = files;
+        this.spots = spots;
     }
 
     /** 새로 만들면 201, 이미 있던 스레드를 열면 200 */
@@ -114,7 +116,9 @@ public class ThreadController {
     /** 승인하고 저장 완료로 바꾸기. 신청과 제출은 하지 않는다 */
     @PostMapping("/{id:\\d{1,18}}/confirm")
     Confirmed confirm(@AuthenticationPrincipal Long userId, @PathVariable Long id, @Valid @RequestBody ConfirmRequest request) {
-        return answers.confirm(userId, id, request.updatedAt());
+        Confirmed done = answers.confirm(userId, id, request.updatedAt());
+        spots.start(userId, id); // 서술 칸이 없거나 초안 때 못 찾은 양식. 승인은 기다리지 않는다
+        return done;
     }
 
     /** 올린 양식마다 채워서 받을 수 있는지와 못 채운 칸 */

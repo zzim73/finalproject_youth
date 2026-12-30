@@ -6,6 +6,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ByteArrayResource;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
@@ -77,6 +79,15 @@ class ThreadAiClient {
             });
         }
         return body;
+    }
+
+    /** 칸마다 쓸 자리 찾기. files의 이름은 올린 순서(1.hwpx), fields는 양식에서 읽은 칸 목록 */
+    ObjectNode spots(List<Upload> files, String fields) {
+        var body = multipart(files);
+        var text = new HttpHeaders();
+        text.setContentType(new MediaType(MediaType.TEXT_PLAIN, StandardCharsets.UTF_8));
+        body.add("fields", new HttpEntity<>(fields, text));
+        return call("자리 찾기", "spots", writing.post().uri("/internal/ai/forms/spots").contentType(MediaType.MULTIPART_FORM_DATA).body(body));
     }
 
     /** 서술 칸 질문 만들기 */

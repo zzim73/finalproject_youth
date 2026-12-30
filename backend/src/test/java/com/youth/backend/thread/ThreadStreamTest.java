@@ -28,8 +28,10 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -135,6 +137,44 @@ class ThreadStreamTest {
         assertThat(body).contains("event: step", "파일에서 글자를 꺼내고 있어요", "결과를 저장하고 있어요", "event: done");
         assertThat((String) JsonPath.read(detail(), "$.form.fields[0].label")).isEqualTo("성명");
         assertThat(forms.running).isEmpty();
+    }
+
+    @Test
+    void 양식_읽기_SSE는_원본만_보관한_뒤_변환_전에_단계를_알린다() throws Exception {
+        reply = """
+                event: step
+                data: {"stage":"extract","message":"읽는 중"}
+
+                event: result
+                data: {"fields":[]}
+
+                """;
+        Path hwp = folder.resolve("sample.hwp");
+        HwpConverterUnitTest.sample(hwp);
+        List<List<String>> kept = new ArrayList<>(); // 화면으로 내보낼 때마다 보관 폴더에 있던 파일
+        var screen = new MockHttpServletResponse() {
+            @Override
+            public ServletOutputStream getOutputStream() {
+                var out = super.getOutputStream();
+                return new ServletOutputStream() {
+                    @Override public boolean isReady() { return true; }
+                    @Override public void setWriteListener(WriteListener l) { }
+                    @Override public void write(int b) throws IOException { out.write(b); }
+                    @Override public void flush() throws IOException {
+                        out.flush();
+                        try (var files = Files.walk(folder.resolve(String.valueOf(thread)))) {
+                            kept.add(files.filter(Files::isRegularFile).map(f -> f.getFileName().toString()).sorted().toList());
+                        }
+                    }
+                };
+            }
+        };
+        forms.uploadStream(userId, thread, List.of(new MockMultipartFile("files", "신청서.hwp", null, Files.readAllBytes(hwp))), screen);
+
+        assertThat(screen.getContentAsString()).startsWith("event: step").containsSubsequence(
+                "\"stage\":\"convert\"", "\"stage\":\"extract\"", "\"stage\":\"save\"", "event: done");
+        assertThat(kept.get(0)).containsExactly("1.hwp");           // convert 단계를 보낸 때는 아직 바꾸기 전
+        assertThat(kept.get(1)).containsExactly("1.hwp", "1.hwpx"); // Python이 읽기 시작할 때는 바꾼 뒤
     }
 
     @Test

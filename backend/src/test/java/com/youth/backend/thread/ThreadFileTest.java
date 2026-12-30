@@ -21,6 +21,8 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -93,6 +95,7 @@ class ThreadFileTest {
         call(me, "").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DONE"))
                 .andExpect(jsonPath("$.files[0].ready").value(true)).andExpect(jsonPath("$.files[0].name").value("신청서.hwpx"))
                 .andExpect(jsonPath("$.files[0].filled").value(2))
+                .andExpect(jsonPath("$.files[0].replaced.length()").value(0)).andExpect(jsonPath("$.retry").value(false))
                 .andExpect(jsonPath("$.files[1].ready").value(false)) // PDF
                 .andExpect(jsonPath("$.files[2].ready").value(true))
                 .andExpect(jsonPath("$.files[3].ready").value(false)).andExpect(jsonPath("$.files[3].message").isNotEmpty())
@@ -115,6 +118,77 @@ class ThreadFileTest {
     }
 
     @Test
+    void 안내_글은_쓸_글이_모두_있을_때만_지운다() throws Exception {
+        HwpxFillerUnitTest.zip(folder.resolve(thread + "/a/1.hwpx"), HwpxFillerUnitTest.GUIDE, HwpxFillerUnitTest.HEADER);
+        String form = "{\"files\":[\"신청서.hwpx\"],\"fields\":[{\"fieldId\":\"f3\",\"label\":\"지원동기\",\"fillBy\":\"AI\"},{\"fieldId\":\"f7\",\"label\":\"계획\",\"fillBy\":\"AI\"}]}";
+        db.sql("update thread_doc set content = ? where thread_id = ? and doc_type = 'FORM'").params(form, thread).update();
+        String spot = "{\"fieldId\":\"%s\",\"file\":1,\"section\":0,\"paragraph\":2,\"was\":\"" + HwpxFillerUnitTest.WAS + "\"}";
+        db.sql("update thread_doc set content = ? where thread_id = ? and doc_type = 'SPOTS'")
+                .params("{\"spots\":[" + spot.formatted("f3") + "," + spot.formatted("f7") + "]}", thread).update();
+        // f7의 글이 없어서 f3도 쓰지 않고 안내를 남긴다
+        call(me, "").andExpect(jsonPath("$.files[0].ready").value(false)).andExpect(jsonPath("$.left[0].why").value("NO_SPOT")).andExpect(jsonPath("$.left[1].why").value("NO_VALUE"));
+
+        doc("DRAFT", 3, "{\"sections\":[{\"fieldId\":\"f3\",\"text\":\"동기 글\"},{\"fieldId\":\"f7\",\"text\":\"계획 글\"}]}");
+        em.clear();
+        call(me, "").andExpect(jsonPath("$.files[0].filled").value(2)).andExpect(jsonPath("$.left.length()").value(0))
+                .andExpect(jsonPath("$.files[0].replaced[0]").value("지원동기")).andExpect(jsonPath("$.files[0].replaced[1]").value("계획"));
+        String xml = HwpxFillerUnitTest.read(call(me, "/1").andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray()).get("Contents/section0.xml");
+        assertThat(xml.replaceAll("<[^>]*>", "|").replaceAll("\\|+", "|")).contains("|지원동기|[지원동기]|동기 글|[계획]|계획 글|").doesNotContain("자유롭게");
+    }
+
+    /** 안내 글이 든 한 자리에 ids를 차례로 묶는다 */
+    void guide(String fields, String... ids) throws Exception {
+        HwpxFillerUnitTest.zip(folder.resolve(thread + "/a/1.hwpx"), HwpxFillerUnitTest.GUIDE, HwpxFillerUnitTest.HEADER);
+        db.sql("update thread_doc set content = ? where thread_id = ? and doc_type = 'FORM'").params("""
+                {"applicantTypes":["대학생","청년"],"files":["신청서.hwpx"],"forms":[{"name":"신청서","types":[]},{"name":"재학 확인서","types":["대학생"]}],"fields":[%s]}"""
+                .formatted(fields), thread).update();
+        String spots = Stream.of(ids).map(id -> "{\"fieldId\":\"%s\",\"file\":1,\"section\":0,\"paragraph\":2,\"was\":\"%s\"}".formatted(id, HwpxFillerUnitTest.WAS))
+                .collect(Collectors.joining(","));
+        db.sql("update thread_doc set content = ? where thread_id = ? and doc_type = 'SPOTS'").params("{\"spots\":[" + spots + "]}", thread).update();
+        em.clear();
+    }
+
+    /** 채운 파일의 글자. 꼬리표마다 |로 나눈다 */
+    String text() throws Exception {
+        return HwpxFillerUnitTest.read(call(me, "/1").andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray())
+                .get("Contents/section0.xml").replaceAll("<[^>]*>", "|").replaceAll("\\|+", "|");
+    }
+
+    static final String MUST = "{\"fieldId\":\"f3\",\"form\":\"신청서\",\"label\":\"지원동기\",\"fillBy\":\"AI\",\"when\":\"항상\"}";
+
+    @Test
+    void 한_자리에_묶인_다른_유형의_칸과_비워도_되는_칸은_빼고_채운다() throws Exception {
+        guide(MUST + """
+                ,{"fieldId":"f5","form":"재학 확인서","label":"학업 계획","fillBy":"AI","when":"항상"},
+                {"fieldId":"f4","form":"신청서","label":"서명","fillBy":"SELF","when":"항상"},
+                {"fieldId":"f7","form":"신청서","label":"수상 경력","fillBy":"AI","when":"조건"},
+                {"fieldId":"f8","form":"신청서","label":"하고 싶은 말","fillBy":"AI","when":"선택"}""", "f5", "f4", "f3", "f7", "f8");
+        call(me, "").andExpect(jsonPath("$.files[0].filled").value(1))
+                .andExpect(jsonPath("$.files[0].replaced.length()").value(1)).andExpect(jsonPath("$.files[0].replaced[0]").value("지원동기"))
+                .andExpect(jsonPath("$.left.length()").value(2)) // 비운 칸은 자리가 아니라 값이 없다고 알린다
+                .andExpect(jsonPath("$.left[0].fieldId").value("f7")).andExpect(jsonPath("$.left[0].why").value("NO_VALUE"))
+                .andExpect(jsonPath("$.left[1].fieldId").value("f8")).andExpect(jsonPath("$.left[1].why").value("NO_VALUE"));
+        assertThat(text()).contains("|지원동기|최근 글|").doesNotContain("자유롭게", "수상 경력", "하고 싶은 말", "학업 계획");
+    }
+
+    @Test
+    void 비워도_되는_칸만_묶였고_모두_비었으면_안내_글을_남긴다() throws Exception {
+        guide("{\"fieldId\":\"f7\",\"form\":\"신청서\",\"label\":\"수상 경력\",\"fillBy\":\"AI\",\"when\":\"선택\"}", "f7");
+        call(me, "").andExpect(jsonPath("$.files[0].ready").value(false)).andExpect(jsonPath("$.left[0].why").value("NO_VALUE"));
+    }
+
+    @Test
+    void 같은_칸이_한_자리에_두_번_있어도_한_번만_쓴다() throws Exception {
+        guide(MUST, "f3", "f3");
+        call(me, "").andExpect(jsonPath("$.files[0].filled").value(1)).andExpect(jsonPath("$.files[0].replaced.length()").value(1));
+        assertThat(text()).contains("|지원동기|최근 글|").doesNotContain("[지원동기]").containsOnlyOnce("최근 글");
+
+        doc("DRAFT", 3, "{\"sections\":[{\"fieldId\":\"f3\",\"text\":\"동기 글\"},{\"fieldId\":\"f7\",\"text\":\"계획 글\"}]}");
+        guide(MUST + ",{\"fieldId\":\"f7\",\"form\":\"신청서\",\"label\":\"계획\",\"fillBy\":\"AI\",\"when\":\"항상\"}", "f7", "f3", "f7");
+        assertThat(text()).contains("|[계획]|계획 글|").containsOnlyOnce("계획 글").containsOnlyOnce("동기 글").containsSubsequence("계획 글", "동기 글");
+    }
+
+    @Test
     void 승인_전이거나_남의_것이거나_채울_수_없으면_주지_않는다() throws Exception {
         call(other, "").andExpect(status().isNotFound());
         call(other, "/1").andExpect(status().isNotFound());
@@ -132,11 +206,13 @@ class ThreadFileTest {
 
     @Test
     void 자리를_찾기_전이거나_원본이_없으면_까닭을_알려_준다() throws Exception {
-        db.sql("update thread_doc set file_url = null where thread_id = ? and doc_type = 'FORM'").param(thread).update();
-        call(me, "").andExpect(status().isOk()).andExpect(jsonPath("$.files[0].message").value("보관한 원본이 없어요. 양식을 다시 올려 주세요."));
         db.sql("delete from thread_doc where thread_id = ? and doc_type = 'SPOTS'").param(thread).update();
+        db.sql("update thread set status = 'OPEN' where thread_id = ?").param(thread).update();
         call(me, "").andExpect(status().isOk()).andExpect(jsonPath("$.files[0].ready").value(false))
-                .andExpect(jsonPath("$.files[0].message").value("이 양식에서 채울 자리를 아직 찾지 않았어요."));
+                .andExpect(jsonPath("$.files[0].message").value("승인하면 양식에서 채울 자리를 찾아요."));
+        db.sql("update thread_doc set file_url = null where thread_id = ? and doc_type = 'FORM'").param(thread).update();
+        em.clear();
+        call(me, "").andExpect(status().isOk()).andExpect(jsonPath("$.files[0].message").value("보관한 원본이 없어요. 양식을 다시 올려 주세요."));
         db.sql("delete from thread_doc where thread_id = ?").param(thread).update();
         call(me, "").andExpect(status().isBadRequest());
     }

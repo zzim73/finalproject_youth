@@ -42,16 +42,18 @@ public class ThreadDraftService {
     private final ThreadAnswerService answers;
     private final ThreadFormService forms;
     private final ThreadAiClient ai;
+    private final ThreadSpotService spots;
     private final TransactionTemplate tx;
     private final JsonMapper json;
 
     ThreadDraftService(DocThreadRepository threads, ThreadDocRepository docs, ThreadAnswerService answers, ThreadFormService forms,
-                       ThreadAiClient ai, TransactionTemplate tx, JsonMapper json) {
+                       ThreadAiClient ai, ThreadSpotService spots, TransactionTemplate tx, JsonMapper json) {
         this.threads = threads;
         this.docs = docs;
         this.answers = answers;
         this.forms = forms;
         this.ai = ai;
+        this.spots = spots;
         this.tx = tx;
         this.json = json;
     }
@@ -94,7 +96,9 @@ public class ThreadDraftService {
         if (!asked(in).containsAll(in.fields.keySet())) throw new ApiException(ErrorCode.INVALID_INPUT, "질문을 먼저 만들어 주세요.");
         ObjectNode body = body(in, in.fields.values());
         if (!answers(in, body)) throw new ApiException(ErrorCode.INVALID_INPUT, "질문에 하나 이상 답해 주세요.");
-        body.put("asked", in.answers.path("asked").asBoolean(false));
+        boolean asked = in.answers.path("asked").asBoolean(false);
+        body.put("asked", asked);
+        if (asked) spots.start(userId, threadId); // 이번에는 글을 쓴다. 기다리는 동안 양식에서 쓸 자리도 찾는다
         return new WritePrep(in, body);
     }
 

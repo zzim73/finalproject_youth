@@ -144,7 +144,7 @@ class ThreadFormTest {
         assertThat(gotBody).contains("name=\"files\"");
         String place = db.sql("select file_url from thread_doc where thread_id = ?").param(thread).query(String.class).single();
         try (var kept = Files.list(folder.resolve(place))) { // 올린 이름은 경로로 쓰지 않는다
-            assertThat(kept.map(p -> p.getFileName().toString())).containsExactlyInAnyOrder("1.hwp", "2.pdf");
+            assertThat(kept.map(p -> p.getFileName().toString())).containsExactlyInAnyOrder("1.hwp", "1.hwp.failed", "2.pdf"); // 가짜 HWP라 변환 실패 표시가 남는다
         }
     }
 

@@ -58,6 +58,7 @@ public class ThreadFormService {
         if (!running.add(threadId)) throw new ApiException(ErrorCode.ALREADY_RUNNING);
         try {
             String saved = keep(threadId, uploads);
+            convert(saved, uploads);
             ObjectNode form = ai.parseForms(uploads);
             var names = form.putArray("files");
             uploads.forEach(f -> names.add(f.name()));
@@ -78,6 +79,10 @@ public class ThreadFormService {
             try {
                 String saved = keep(threadId, uploads);
                 sse.start();
+                if (uploads.stream().anyMatch(f -> kind(f.name()).equals("hwp"))) { // 오래 걸릴 수 있어 원본만 두고 먼저 알린다
+                    sse.send("step", Map.of("stage", "convert", "message", "한글 양식을 준비하고 있어요"));
+                    convert(saved, uploads);
+                }
                 ObjectNode form = ai.parseFormsStream(uploads, sse::send);
                 sse.send("step", Map.of("stage", "save", "message", "결과를 저장하고 있어요"));
                 var names = form.putArray("files");
@@ -136,20 +141,23 @@ public class ThreadFormService {
         return dot < 0 ? "" : name.substring(dot + 1).toLowerCase(Locale.ROOT);
     }
 
-    /** 원본을 git에서 제외된 폴더에 두고, HWP는 채워서 줄 수 있게 HWPX도 만들어 둔다. 올린 이름을 경로로 쓰면 다른 폴더에 저장될 수 있어 1.hwp처럼 새로 짓는다 */
+    /** 원본을 git에서 제외된 폴더에 둔다. 올린 이름을 경로로 쓰면 다른 폴더에 저장될 수 있어 1.hwp처럼 새로 짓는다 */
     private String keep(Long threadId, List<Upload> files) {
         String place = threadId + "/" + UUID.randomUUID();
         try {
             Path to = Files.createDirectories(folder.resolve(place));
             for (int i = 0; i < files.size(); i++) {
-                String kind = kind(files.get(i).name());
-                Path file = Files.write(to.resolve((i + 1) + "." + kind), files.get(i).data());
-                if (kind.equals("hwp")) HwpConverter.convert(file); // 못 바꿔도 양식은 읽는다
+                Files.write(to.resolve((i + 1) + "." + kind(files.get(i).name())), files.get(i).data());
             }
             return place;
         } catch (IOException e) {
             log.error("양식 원본 보관 실패: {}", e.getClass().getSimpleName());
             throw new ApiException(ErrorCode.INTERNAL_ERROR);
         }
+    }
+
+    /** HWP는 채워서 줄 수 있게 HWPX도 만들어 둔다. 못 바꿔도 양식은 읽는다 */
+    private void convert(String saved, List<Upload> files) {
+        for (int no = 1; no <= files.size(); no++) HwpConverter.hwpx(folder(saved), no);
     }
 }

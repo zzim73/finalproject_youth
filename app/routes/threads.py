@@ -2,6 +2,7 @@
 
 POST /internal/ai/forms/parse        : 양식 읽기
 POST /internal/ai/forms/parse/stream : 양식 읽기 (SSE: step → result)
+POST /internal/ai/forms/spots        : 칸마다 HWPX 원본에서 쓸 자리 찾기
 POST /internal/ai/questions          : 서술 칸 질문 만들기
 POST /internal/ai/drafts             : 초안과 검토, 또는 추가 질문
 POST /internal/ai/drafts/stream      : 초안과 검토·채팅 수정 (SSE: step · draft.delta → result)
@@ -11,12 +12,12 @@ import json
 import logging
 from collections.abc import Generator, Iterator
 
-from fastapi import APIRouter, Depends, Header, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, Form, Header, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from .. import config
-from ..threads import drafts, forms
+from ..threads import drafts, forms, spots
 from ..threads.extract import FormError
 from ..threads.llm import LlmError
 
@@ -78,6 +79,20 @@ def parse_forms_stream(files: list[UploadFile]) -> StreamingResponse:
         media_type="text/event-stream",
         headers=SSE_HEADERS,
     )
+
+
+@router.post("/forms/spots")
+def find_spots(files: list[UploadFile], fields: str = Form()) -> spots.SpotResult:
+    # 파일 이름은 "1.hwpx"처럼 올린 순서다. fields는 양식 읽기가 돌려준 칸 목록(JSON)이고 적은 값은 받지 않는다
+    try:
+        given = [(int((f.filename or "").split(".")[0]), f.file.read()) for f in files]
+        wanted = TypeAdapter(list[spots.SpotField]).validate_json(fields)
+    except (ValueError, ValidationError):
+        raise HTTPException(400, {"code": "INVALID_INPUT", "message": "양식을 다시 올려 주세요."}) from None
+    try:
+        return spots.find(given, wanted)
+    except LlmError:
+        raise HTTPException(502, {"code": "AI_FAILED", "message": "양식에서 채울 자리를 찾지 못했어요."}) from None
 
 
 @router.post("/questions")
