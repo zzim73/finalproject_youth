@@ -6,6 +6,8 @@ import com.youth.backend.profile.ProfileService;
 import com.youth.backend.thread.ThreadDtos.AnswersRequest;
 import com.youth.backend.thread.ThreadDtos.AnswersSaved;
 import com.youth.backend.thread.ThreadDtos.Confirmed;
+import com.youth.backend.user.User;
+import com.youth.backend.user.UserRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
@@ -29,16 +31,21 @@ public class ThreadAnswerService {
     private static final Pattern ACCOUNT = Pattern.compile("(?:계좌|통장|은행|뱅크)[^\\d]{0,10}"
             + "(?!(?:19|20)\\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01])(?!-?\\d))\\d[\\d-]{8,18}\\d"); // 2026-12-26 같은 날짜는 뺀다
 
+    private static final List<String> COMMON = List.of("성명", "생년월일", "성별", "전화번호", "이메일", "주소");
+
     private final DocThreadRepository threads;
     private final ThreadDocRepository docs;
     private final ProfileService profiles;
+    private final UserRepository users;
     private final ThreadFormService forms;
     private final JsonMapper json;
 
-    ThreadAnswerService(DocThreadRepository threads, ThreadDocRepository docs, ProfileService profiles, ThreadFormService forms, JsonMapper json) {
+    ThreadAnswerService(DocThreadRepository threads, ThreadDocRepository docs, ProfileService profiles, UserRepository users,
+                        ThreadFormService forms, JsonMapper json) {
         this.threads = threads;
         this.docs = docs;
         this.profiles = profiles;
+        this.users = users;
         this.forms = forms;
         this.json = json;
     }
@@ -49,12 +56,24 @@ public class ThreadAnswerService {
                 .map(d -> json.readTree(d.getContent())).orElse(null);
     }
 
-    /** 프로필로 채울 수 있는 것. 이름, 전화번호, 상세 주소는 프로필에 없어서 스레드에서 묻는다 */
-    Map<String, String> fromProfile(Long userId) {
+    /** 아직 적지 않은 공통 칸에 미리 넣어 줄 값: 프로필(생년월일·성별) → 내 이전 스레드 공통 값 → 로그인 계정 이메일 */
+    Map<String, String> fromProfile(Long userId, Long threadId) {
         var profile = profiles.get(userId);
         Map<String, String> out = new LinkedHashMap<>();
         if (profile.birthDate() != null) out.put("생년월일", profile.birthDate().toString());
         if (profile.gender() != null) out.put("성별", profile.gender());
+        for (String content : docs.recentAnswers(userId, threadId)) {
+            JsonNode common = json.readTree(content).path("common");
+            for (String key : COMMON) {
+                String value = common.path(key).asString("").strip();
+                if (!value.isEmpty()) out.putIfAbsent(key, value);
+            }
+            if (out.size() == COMMON.size()) break;
+        }
+        if (!out.containsKey("이메일")) {
+            users.findById(userId).map(User::getEmail).map(String::strip)
+                    .filter(e -> !e.isEmpty()).ifPresent(e -> out.put("이메일", e));
+        }
         return out;
     }
 

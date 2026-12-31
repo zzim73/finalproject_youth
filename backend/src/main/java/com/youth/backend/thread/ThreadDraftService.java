@@ -411,9 +411,18 @@ public class ThreadDraftService {
         slots.entrySet().stream().filter(e -> e.getValue().strip().length() > 1)
                 .sorted(Comparator.comparingInt(e -> -e.getValue().length())).forEach(e -> names.putIfAbsent(e.getValue(), e.getKey()));
         if (names.isEmpty()) return text;
-        String any = String.join("|", names.keySet().stream().map(Pattern::quote).toList());
+        String any = String.join("|", names.entrySet().stream().map(e -> whole(e.getKey(), e.getValue())).toList());
         return Pattern.compile("\\{[^{}]*}|" + any).matcher(text)
                 .replaceAll(m -> Matcher.quoteReplacement(names.containsKey(m.group()) ? "{" + names.get(m.group()) + "}" : m.group()));
+    }
+
+    /** 값을 찾는 규칙. 숫자로 시작하거나 끝나는 값은 "300자"의 30처럼 더 큰 수의 일부이거나 글 길이를 말하는 수면 건너뛴다 */
+    private static String whole(String value, String name) {
+        String find = Pattern.quote(value);
+        if (HIDDEN.contains(name)) return find; // 주소의 번지처럼 일부만 겹쳐도 가리는 편이 안전하다
+        if (Character.isDigit(value.charAt(0))) find = "(?<!\\d)(?<!\\d[.,])" + find;
+        if (Character.isDigit(value.charAt(value.length() - 1))) find += "(?![.,]?\\d)(?!\\s*(?:글자|자(?![격료녀리택기])|줄|문장|문단))";
+        return find;
     }
 
     private ObjectNode draft(Input in, JsonNode reply) {

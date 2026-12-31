@@ -112,8 +112,9 @@ public class ThreadFileService {
 
             List<String> names = new ArrayList<>();
             form.path("files").forEach(f -> names.add(f.asString("")));
-            Map<String, String> common = new HashMap<>(answers.fromProfile(userId)), texts = new HashMap<>();
-            saved.path("common").properties().forEach(e -> common.put(e.getKey(), e.getValue().asString(""))); // 지운 값은 빈 글자로 남아 있다
+            // 저장된 값만 쓴다. 프로필이나 다른 스레드의 값을 여기서 채우면 사용자가 확인하고 승인한 내용과 달라진다
+            Map<String, String> common = new HashMap<>(), texts = new HashMap<>();
+            saved.path("common").properties().forEach(e -> common.put(e.getKey(), e.getValue().asString("")));
             if (draft != null) json.readTree(draft.getContent()).path("sections")
                     .forEach(x -> texts.put(x.path("fieldId").asString(""), x.path("text").asString("")));
 

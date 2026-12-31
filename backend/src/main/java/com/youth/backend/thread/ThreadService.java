@@ -68,7 +68,7 @@ public class ThreadService {
         DocThread thread = threads.findByThreadIdAndUserId(threadId, userId).orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND));
         var form = docs.findFirstByThreadIdAndDocTypeOrderByDocIdDesc(threadId, ThreadDoc.FORM)
                 .map(d -> json.readTree(d.getContent())).orElse(null);
-        return ThreadDetail.from(thread, form, answers.saved(threadId), answers.fromProfile(userId), drafts.list(threadId), drafts.chat(threadId));
+        return ThreadDetail.from(thread, form, answers.saved(threadId), answers.fromProfile(userId, threadId), drafts.list(threadId), drafts.chat(threadId));
     }
 
     /** 공고의 출처로 정하는 문서 종류. 채용, 훈련, 문화행사는 아직 열지 않는다 */

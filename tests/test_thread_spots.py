@@ -107,6 +107,46 @@ class SpotsTest(unittest.TestCase):
             self.links = {no: "f2"}
             self.assertEqual(len(self.find([field("f2", "보증금 산출내역", section="보증금")], hwpx(form))), found)
 
+    def test_표시하는_칸에는_글을_쓰지_않는다(self):
+        self.links = {1: "f3"}
+        for head, found in (("응답(예)", 0), ("동의 여부", 0), ("내용", 1)):
+            with self.subTest(head=head):
+                self.assertEqual(len(self.find([field("f3", "중복 신청 내역", "AI")], hwpx(table(["확인항목", head], ["중복 신청 내역", ""])))), found)
+
+    def test_같은_줄의_다른_제목이_이름이면_비운다(self):
+        form = hwpx(table(["지원 아이템 매출 비중", "아이템", "", "비중", ""]))
+        for no, label, found in ((1, "지원 아이템 매출 비중", 0), (1, "지원 아이템", 1), (2, "지원 아이템 매출 비중", 1)):
+            with self.subTest(no=no, label=label):
+                self.links = {no: "f2"}
+                self.assertEqual(len(self.find([field("f2", label)], form)), found)
+
+    def test_제목에_뒷말이_더_있으면_AI_글을_쓰지_않는다(self):
+        self.links = {1: "f3"}
+        for title, found in ((["기업소개", "페이지"], 0), ("기업소개", 1), ("기업소개(500자)", 1), ("기업소개 및 연혁", 1), ("1. 기업소개", 1)):
+            with self.subTest(title=title):
+                self.assertEqual(len(self.find([field("f3", "기업소개", "AI")], hwpx(table([title, ""])))), found)
+
+    def test_실무자와_담당자의_줄은_비운다(self):
+        phone = field("f5", "휴대폰", common="전화번호")
+        self.links = {1: "f5"}
+        for row, found in ((["담당자", "휴대폰", ""], 0), (["실무자 성명", "김가상", "휴대폰", ""], 0), (["대표자(담당자)", "휴대폰", ""], 1)):
+            with self.subTest(row=row):
+                self.assertEqual(len(self.find([phone], hwpx(table(row)))), found)
+
+    def test_이름이_비슷하면_더_길게_맞는_줄에만_쓴다(self):
+        fields = [field("f2", "전통문화 분야 세부 전공"), field("f4", "전통 외 분야 세부 전공")]
+        form = hwpx(table(["연령대", "", ""], ["전통문화 분야", "세부 전공", ""], ["전통 외 분야", "세부 전공", ""]))
+        for links, found in (({3: "f4"}, []), ({3: "f2", 4: "f4"}, ["f2", "f4"])):
+            self.links = links
+            self.assertEqual([s["fieldId"] for s in self.find(fields, form)], found)
+
+    def test_한_칸에_안내가_둘이면_함께_쓰거나_남긴다(self):
+        more = field("f4", "기술 보호 계획", "AI", guide="기술 유출을 막기 위한 보호 계획을 기재")
+        form = hwpx(p("신청서"), table(["지원동기", [TELL, "기술 유출을 막기 위한 보호 계획을 기재"]]))
+        for ids, found in ((("f3",), []), (("f3", "f4"), ["f3", "f4"])):
+            self.guide("안내", "안내", ids=ids)
+            self.assertEqual([s["fieldId"] for s in self.find([WHY, more], form)], found)
+
     def test_안내_글은_둘이_같을_때만_지운다(self):
         form = hwpx(p("신청서"), table(["지원동기", [TELL, "예) 이웃과 지내고 싶어서"]]))
         self.guide("안내", "예시")

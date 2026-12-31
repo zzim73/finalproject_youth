@@ -22,4 +22,13 @@ interface ThreadDocRepository extends JpaRepository<ThreadDoc, Long> {
     @Modifying
     @Query("delete from ThreadDoc d where d.threadId = :threadId and d.docType in :types")
     void deleteTypes(@Param("threadId") Long threadId, @Param("types") Collection<String> types);
+
+    /** 같은 회원의 다른 스레드에 저장된 입력값. 최근에 고친 스레드부터 꺼내 성명·연락처 같은 공통 값을 미리 채운다 */
+    @Query(value = """
+            select d.content from thread_doc d
+            join thread t on t.thread_id = d.thread_id
+            where t.user_id = :userId and t.thread_id <> :excludeThreadId and d.doc_type = 'ANSWERS'
+            order by t.updated_at desc, d.doc_id desc
+            limit 20""", nativeQuery = true)
+    List<String> recentAnswers(@Param("userId") Long userId, @Param("excludeThreadId") Long excludeThreadId);
 }

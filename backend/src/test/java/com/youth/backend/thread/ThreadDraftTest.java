@@ -335,6 +335,18 @@ class ThreadDraftTest {
     }
 
     @Test
+    void 채팅의_다른_숫자는_저장된_값으로_바꾸지_않는다() {
+        var slots = Map.of("참여 인원", "30", "신청 금액", "500만원", "성명", "홍길동", "주소", "가상로 1");
+        for (String same : List.of("300자로 줄여 주세요", "130명", "1,300원", "30,000원", "30.5점", "30자로 줄여 줘", "30 글자 이내", "1500만원"))
+            assertThat(ThreadDraftService.hide(same, slots)).isEqualTo(same);
+        // 저장된 값 그대로면 전처럼 가린다
+        assertThat(ThreadDraftService.hide("30명이 500만원을 써요. 30.", slots)).isEqualTo("{참여 인원}명이 {신청 금액}을 써요. {참여 인원}.");
+        assertThat(ThreadDraftService.hide("30 자녀", slots)).isEqualTo("{참여 인원} 자녀");
+        // 이름과 주소는 일부만 겹쳐도 가린다
+        assertThat(ThreadDraftService.hide("홍길동은 가상로 12", slots)).isEqualTo("{성명}은 {주소}2");
+    }
+
+    @Test
     void 직접_고친_글은_동의해야_가려서_보낸다() throws Exception {
         twoDrafts();
         save("고령자", "null").andExpect(status().isOk());

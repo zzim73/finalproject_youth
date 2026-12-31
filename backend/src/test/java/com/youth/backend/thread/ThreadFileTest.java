@@ -117,6 +117,23 @@ class ThreadFileTest {
         assertThat(HwpxFillerUnitTest.read(converted).get("Contents/section0.xml")).contains("김가상");
     }
 
+    /** 프로필과 다른 스레드에 값이 있어도, 이 스레드에 저장하지 않은 값은 승인한 파일에 넣지 않는다 */
+    @Test
+    void 승인할_때_없던_값은_파일에_넣지_않는다() throws Exception {
+        Long myId = db.sql("select user_id from thread where thread_id = ?").param(thread).query(Long.class).single();
+        db.sql("insert into user_profile (user_id, birth_date, gender, email_alert, updated_at) values (?, '2000-01-02', '여성', false, now())").param(myId).update();
+        long later = db.sql("insert into thread (user_id, thread_type, title, status) values (?, 'POLICY', '나중 문서', 'OPEN') returning thread_id")
+                .param(myId).query(Long.class).single();
+        db.sql("insert into thread_doc (thread_id, version, doc_type, content) values (?, 1, 'ANSWERS', ?)")
+                .params(later, "{\"common\":{\"성명\":\"다른이름\",\"주소\":\"다른 주소\"}}").update();
+        db.sql("update thread_doc set content = ? where thread_id = ? and doc_type = 'ANSWERS'").params("{\"applicantType\":\"청년\",\"common\":{}}", thread).update();
+        em.clear();
+
+        call(me, "").andExpect(jsonPath("$.files[0].filled").value(1)) // 초안만 들어간다
+                .andExpect(jsonPath("$.left[?(@.why == 'NO_VALUE')].label").value(org.hamcrest.Matchers.contains("성명", "주소", "생년월일")));
+        assertThat(text()).contains("최근 글").doesNotContain("다른이름", "다른 주소");
+    }
+
     @Test
     void 안내_글은_쓸_글이_모두_있을_때만_지운다() throws Exception {
         HwpxFillerUnitTest.zip(folder.resolve(thread + "/a/1.hwpx"), HwpxFillerUnitTest.GUIDE, HwpxFillerUnitTest.HEADER);

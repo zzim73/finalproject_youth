@@ -20,7 +20,7 @@ from lxml import etree
 from pydantic import BaseModel
 
 from . import extract, llm
-from .forms import Common, norm
+from .forms import APPLICANT, STAFF, Common, norm
 
 log = logging.getLogger(__name__)
 
@@ -160,8 +160,10 @@ def owner(p) -> str:
 
 
 def row_owner(grid, r: int, c: int) -> str | None:
-    """왼쪽 머리칸이 '대리인'처럼 다른 사람이면 남의 줄이다"""
-    return "남" if any(who(text(v[0])) == "남" for (rr, cc), v in grid.items() if cc < c and rr <= r < rr + v[1]) else None
+    """왼쪽 머리칸이 '대리인'이나 '실무자'처럼 다른 사람이면 남의 줄이다"""
+    def other(s: str) -> bool:
+        return who(s) == "남" or len(flat(s)) <= 30 and bool(STAFF.search(flat(s))) and not APPLICANT.search(flat(s))
+    return "남" if any(other(text(v[0])) for (rr, cc), v in grid.items() if cc < c and rr <= r < rr + v[1]) else None
 
 
 def relation(grid, r: int, c: int, key: str, row: int) -> str | None:
@@ -413,6 +415,41 @@ def other_column(f: SpotField, p) -> bool:
     return any(len(t) > 1 and t in name for t in tops)
 
 
+MARK_ONLY = re.compile(r"(?:응답|확인란?|체크란?|동의|해당|제출|여부|아니[오요]|예|네)+")
+
+
+def mark_only(p) -> bool:
+    """바로 위 제목이 "응답 (예)"처럼 표시만 하는 열인지"""
+    cell = up(p, "tc")
+    if cell is None:
+        return False
+    grid, r, c = place(cell)
+    above = sorted(((k[0], norm(text(v[0]))) for k, v in grid.items() if k[0] < r and k[1] <= c < k[1] + v[2]), reverse=True)
+    return bool(MARK_ONLY.fullmatch(next((s for _, s in above if s), "")))
+
+
+def next_title(f: SpotField, p) -> bool:
+    """같은 줄의 다른 작은 제목이 이 칸의 이름인지. "매출 비중 | 아이템 |  | 비중 | %"에서 비중을 아이템 옆에 쓰지 않게 한다"""
+    cell, name = up(p, "tc"), norm(f.label)
+    if cell is None:
+        return False
+    grid, r, c = place(cell)
+    row = [(k[1], norm(text(v[0]))) for k, v in sorted(grid.items(), key=lambda x: x[0][1]) if k[0] <= r < k[0] + v[1]]
+    left = [s for cc, s in row if cc < c and s]
+    if not left or name.endswith(left[-1]) or any(len(h) > 1 and name.endswith(h) for h in heads(p)):
+        return False
+    return any(1 < len(s) < len(name) and name.endswith(s) for cc, s in row if cc > c)
+
+
+def longer_title(f: SpotField, names: list[str]) -> bool:
+    """칸 제목에 뒷말이 더 있어 다른 칸인지. "기업소개 페이지"에 기업소개 글을 쓰지 않게 한다. "지원동기 및 계획"은 괜찮다"""
+    full, titles = norm(f.label), [s for s in names if len(norm(s)) <= 15]
+    if f.fillBy != "AI" or not full or any(norm(re.sub(r"\([^)]*\)", "", s)) == full for s in titles):
+        return False
+    start = re.compile(r"[\W\d_]*" + r"[\W_]*".join(map(re.escape, full)) + r"\s*(?!및|와|과|등|또는|작성|기재)[가-힣A-Za-z]{2,}")
+    return any(start.match(s) for s in titles)
+
+
 def _why(f: SpotField, p, blank: Blank, fields: dict[str, SpotField]) -> str:
     """이 자리에 쓰면 안 되는 까닭. 써도 되면 빈 글자"""
     names, person, near = around(p, blank[1], blank[2])
@@ -422,6 +459,12 @@ def _why(f: SpotField, p, blank: Blank, fields: dict[str, SpotField]) -> str:
         return "누구인지 모름"
     if not same_name(f, names):
         return "이름이 다름"
+    if blank[1] is None and mark_only(p):
+        return "표시하는 칸"
+    if blank[1] is None and next_title(f, p):
+        return "옆 제목의 칸"
+    if longer_title(f, names):
+        return "제목이 더 긺"
     near = norm(near)
     others = [g for g in fields.values() if (g.form, g.section) == (f.form, f.section) and g.fieldId != f.fieldId and g.fillBy != "SELF"]
     if f.fillBy == "AI" and sum(len(norm(g.label)) > 5 and norm(g.label) in near for g in [f, *others] if g.fillBy == "AI") > 1:
@@ -430,6 +473,13 @@ def _why(f: SpotField, p, blank: Blank, fields: dict[str, SpotField]) -> str:
     def score(g):
         return sum(w in near for w in words(g.label)) / (len(words(g.label)) or 1)
     if any(score(g) > score(f) and words(g.label) & words(f.label) for g in others):
+        return "더 맞는 칸이 있음"
+    # "전통문화 분야" 줄에는 "전통 외 분야"의 말도 다 들어 있다. 줄 제목에 말이 모두 맞는 칸이 둘이면 더 길게 맞는 칸이다
+    titles = (column(p) or ("", 0, ()))[2] if blank[1] is None else ()
+    def full(g):  # 바로 왼쪽 제목으로 끝나는 이름끼리만 견준다
+        ok = titles and norm(g.label).endswith(titles[-1]) and all(w in "".join(titles) for w in words(g.label))
+        return sum(map(len, words(g.label))) if ok else 0
+    if full(f) and any(full(g) > full(f) and words(g.label) & words(f.label) for g in others):
         return "더 맞는 칸이 있음"
     # "총액" 줄의 "세부내용" 열처럼, 줄 제목은 맞지만 열 제목이 다른 칸의 이름이면 그 칸이 아니다
     above = heads(p) if blank[1] is None and not f.common and f.fillBy != "AI" else []
@@ -511,7 +561,9 @@ def find_guides(root, fields: dict[str, SpotField]) -> list[Guide]:
             continue
         names = _near(cell)
         ok = [f for f in written if names and fits(f, names, lines)]
-        if ok:
+        if ok:  # 한 칸에 다른 칸의 안내도 있으면 함께 쓴다. 답 없이 그 안내만 지워지지 않게 한다
+            inside, here = norm(" ".join(lines)), {f.form for f in ok}
+            ok = [f for f in written if f in ok or f.form in here and len(norm(f.guide)) > 10 and norm(f.guide) in inside]
             out.append(Guide(cell=cell, names=names, lines=lines, fields=ok))
     return out
 
