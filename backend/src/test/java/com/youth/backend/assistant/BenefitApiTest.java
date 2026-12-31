@@ -289,6 +289,23 @@ class BenefitApiTest {
     }
 
     @Test
+    void 최근_공고에서_마감이_확인된_정책은_빠지고_나머지는_남음() throws Exception {
+        LocalDate today = LocalDate.now(KOREA);
+        saveProfile("{\"birthDate\":\"" + today.minusYears(27) + "\",\"regionSido\":\"서울\"}");
+        for (int i = 61; i <= 66; i++) insertPayTo(String.valueOf(i), "개인");
+
+        insertFound("61", "{\"period\":{\"kind\":\"마감됨\",\"end\":null}}", 1);
+        insertFound("62", "{\"period\":{\"kind\":\"기간\",\"end\":\"" + today.minusDays(1) + "\"}}", 1);
+        insertFound("63", "{\"period\":{\"kind\":\"기간\",\"end\":\"" + today + "\"}}", 1);
+        insertFound("64", "{\"period\":{\"kind\":\"상시\",\"end\":null}}", 1);
+        insertFound("65", "{\"period\":null}", 1);
+        insertFound("66", "{\"period\":{\"kind\":\"기간\",\"end\":\"" + today.minusDays(1) + "\"}}", 8); // 7일 지난 기록은 무시
+
+        assertThat(myTestBenefits()).extracting(b -> b.get("policyNo"))
+                .containsExactlyInAnyOrder(PREFIX + "63", PREFIX + "64", PREFIX + "65", PREFIX + "66");
+    }
+
+    @Test
     void 로그인_안_하면_401() throws Exception {
         mvc.perform(get("/api/assistant/benefits"))
                 .andExpect(status().isUnauthorized())

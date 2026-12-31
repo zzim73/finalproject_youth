@@ -57,7 +57,7 @@ def upcoming_start(p: dict, today: date) -> date | None:
     return start if start and start > today else None
 
 
-# 상태 규칙(BenefitRepository.java와 같음): 1. 끝남(신청 마감일, 없으면 사업 종료일 < 오늘)
+# 상태 규칙(BenefitRepository.java와 같음. 그쪽은 최근에 찾은 공고의 마감도 본다): 1. 끝남(신청 마감일, 없으면 사업 종료일 < 오늘)
 # 2. 시작 전(신청 시작일, 신청 날짜 둘 다 없으면 사업 시작일 > 오늘) 3. 신청 가능(신청 마감일 있음 또는 구분 '상시') 4. 확인 필요(나머지)
 def period_tag(p: dict, today: date) -> tuple[bool, str]:
     """(끝났는가, 버튼에 붙일 날짜 안내)"""

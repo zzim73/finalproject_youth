@@ -1,4 +1,4 @@
-"""보조금24에서 고른 정책 합치기 시험 (인터넷·DB 없이). 실행: .venv/bin/python -m unittest discover tests"""
+"""보조금24에서 고른 정책 합치기와 신청 기간 고치기 시험 (인터넷·DB 없이). 실행: .venv/bin/python -m unittest discover tests"""
 import sys
 import tempfile
 import unittest
@@ -25,11 +25,19 @@ class Picks(unittest.TestCase):
     def write(self, **change):
         pd.DataFrame([{**dict.fromkeys(COLS, ""), **PICK, **change}]).to_csv(self.csv, index=False, encoding="utf-8-sig")
 
+    def dates(self, **change):
+        path = self.dir / "policy_dates.csv"
+        fix = {"plcyNo": "20260101005400200002", "aplyPrdSeCdNm": "특정기간", "aplyYmd_start": "2026-06-01", "aplyYmd_end": "2026-11-30",
+               "checked": "2026-12-30", "quote": "신청기간 6월~11월", "url": "https://www.moel.go.kr/1"}
+        pd.DataFrame([{**fix, **change}]).to_csv(path, index=False, encoding="utf-8-sig")
+        return path
+
     def test_온통청년_뒤에_붙는다(self):
         self.write()
         ours = {**dict.fromkeys(COLS), "plcyNo": "20260101005400200001", "plcyNm": "월세", "zipCdNm": ["전국"], "상시": True}
         pd.DataFrame([ours]).to_parquet(self.dir / "youthcenter_policy.parquet")
-        with patch.object(load.pp2, "PREP2", self.dir), patch.object(load.picks, "__defaults__", (self.csv,)):
+        with patch.object(load.pp2, "PREP2", self.dir), patch.object(load.picks, "__defaults__", (self.csv,)), \
+                patch.object(load.fix_dates, "__defaults__", (self.dates(),)):
             _, items, _, details = load.statements("youthcenter_policy")
         first, pick = (dict(zip(load.ITEM_COLS, i)) for i in items)
         self.assertEqual((first["title"], first["always_open"], first["region_sido"]), ("월세", True, ["전국"]))
@@ -42,6 +50,20 @@ class Picks(unittest.TestCase):
             self.write(**bad)
             with self.subTest(bad), self.assertRaises(SystemExit):
                 load.picks(self.csv)
+
+    def test_확인한_신청_기간으로_바꾼다(self):
+        row = {"plcyNo": "20260101005400200002", "lastMdfcnDt": "2026-12-30", "aplyPrdSeCdNm": "상시", "aplyYmd_start": None, "aplyYmd_end": None, "상시": True}
+        other = {**row, "plcyNo": "20260101005400200003"}
+        got = lambda path, **change: [(r["aplyPrdSeCdNm"], r["aplyYmd_end"], r["상시"]) for r in load.fix_dates(pd.DataFrame([{**row, **change}, other]), path)]  # noqa: E731
+        kept = ("상시", None, True)
+        self.assertEqual(got(self.dates()), [("특정기간", "2026-11-30", False), kept])
+        self.assertEqual(got(self.dates(), lastMdfcnDt="2026-12-31"), [kept, kept])  # 확인한 뒤에 원본이 고쳐졌으면 그대로
+        self.assertEqual(got(self.dates(aplyPrdSeCdNm="마감", aplyYmd_start="", aplyYmd_end="")), [("마감", None, False), kept])
+
+    def test_이상한_신청_기간이면_멈춘다(self):
+        for bad in ({"aplyYmd_end": "2026.11.30"}, {"aplyYmd_end": ""}, {"aplyYmd_start": "2026-12-01"}, {"aplyPrdSeCdNm": "상시"}, {"quote": ""}, {"url": "없음"}):
+            with self.subTest(bad), self.assertRaises(SystemExit):
+                load.fix_dates(pd.DataFrame([{"plcyNo": "1"}]), self.dates(**bad))
 
 
 if __name__ == "__main__":

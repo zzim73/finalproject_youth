@@ -9,7 +9,7 @@ import java.util.List;
 /** 신청한 사람이 돈을 받는 정책 중 아직 마감 전인 공고를 한 번에 꺼낸다 */
 @Repository
 class BenefitRepository {
-    // 상태 규칙(app/secretary.py의 period_tag와 같음): 1. 끝남(신청 마감일, 없으면 사업 종료일 < 오늘)
+    // 상태 규칙: 1. 끝남(신청 마감일, 없으면 사업 종료일이 지났거나 최근 7일 안에 찾은 공고에서 마감 확인)
     // 2. 시작 전(신청 시작일, 신청 날짜 둘 다 없으면 사업 시작일 > 오늘) → 1·2는 WHERE에서 제외
     // 3. 신청 가능(신청 마감일 있음 또는 구분 '상시', period_known=true) 4. 확인 필요(나머지, period_known=false)
     private static final String SQL = """
@@ -29,6 +29,9 @@ class BenefitRepository {
               and p.pay_to <> '안 받음' -- 아직 안 읽은 정책(빈칸)도 빠진다. analysis/pay_to.py가 채운다
               and (coalesce(i.apply_end, p.biz_prd_end_ymd) is null
                    or coalesce(i.apply_end, p.biz_prd_end_ymd) >= :today)
+              and (d.card->'period'->>'kind' = '마감됨'
+                   or (d.card->'period'->>'kind' = '기간'
+                       and d.card->'period'->>'end' < cast(:today as text))) is not true
               and (i.apply_start is null or i.apply_start <= :today)
               and (i.apply_start is not null or i.apply_end is not null
                    or p.biz_prd_bgng_ymd is null or p.biz_prd_bgng_ymd <= :today)

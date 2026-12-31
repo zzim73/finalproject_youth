@@ -3,6 +3,7 @@
   - 공고마다 item(공통 목록)에 한 줄, 출처별 상세 표에 한 줄. 둘은 item_id로 이어진다
   - 상세 표 칸 이름은 API 이름을 snake_case로 (plcyNm → plcy_nm)
   - 정책에는 보조금24에서 사람이 공고를 확인하고 고른 것(data/gov24_policy.csv)도 같이 넣는다
+  - 온통청년에 적힌 신청 기간이 공고와 다르면 확인한 날짜(data/policy_dates.csv)로 바꿔 넣는다
   - 다시 돌리면 바뀐 행은 고치고, 이번 수집에 없는 공고는 지우지 않고 item.is_active = false
 
 사용: .env 에 DATABASE_URL 을 넣고 .venv/bin/python analysis/load.py
@@ -164,6 +165,26 @@ def picks(path=PICKS):
     return df
 
 
+DATES = bc.ROOT / "data" / "policy_dates.csv"
+DATE_RULES = {"plcyNo": r"20\d{6}[0-9A-Z]{12}", "aplyPrdSeCdNm": "특정기간|상시|마감", "aplyYmd_start": r"\d{4}-\d\d-\d\d|",
+              "aplyYmd_end": r"\d{4}-\d\d-\d\d|", "checked": r"\d{4}-\d\d-\d\d", "quote": r"(?s).+", "url": r"https?://\S+"}
+
+
+def fix_dates(df, path=DATES):
+    """신청 기간 세 칸을 공고에서 확인한 값으로 바꾼다. 확인한 날 뒤에 온통청년이 고친 정책은 새 글을 따른다."""
+    fixes = pd.read_csv(path, dtype=str, encoding="utf-8-sig").fillna("").to_dict("records")
+    bad = [f"{f['plcyNo']} {c}" for f in fixes for c, rule in DATE_RULES.items() if not re.fullmatch(rule, f[c])]
+    bad += [f"{f['plcyNo']} 기간" for f in fixes if (f["aplyPrdSeCdNm"] == "특정기간") != bool(f["aplyYmd_end"]) or f["aplyYmd_start"] > (f["aplyYmd_end"] or "9")]
+    if bad or len({f["plcyNo"] for f in fixes}) != len(fixes):
+        raise SystemExit(f"{path.name}: 번호가 겹치거나 값이 이상한 곳 {bad}")
+    fixes, rows = {f["plcyNo"]: f for f in fixes}, df.to_dict("records")
+    for r in rows:
+        f = fixes.get(r["plcyNo"])
+        if f and not str(r["lastMdfcnDt"])[:10] > f["checked"]:
+            r.update({c: f[c] or None for c in ("aplyPrdSeCdNm", "aplyYmd_start", "aplyYmd_end")}, 상시=f["aplyPrdSeCdNm"] == "상시")
+    return rows
+
+
 def statements(src):
     """(item 넣기 문장, item 행들, 상세 표 넣기 문장, 상세 표 행들)"""
     table, _, cols = TABLES[src]
@@ -171,10 +192,9 @@ def statements(src):
     source, category, key, common = ITEM[src]
     common = common or HOUSE_ITEM
     df = pd.read_parquet(pp2.PREP2 / f"{src}.parquet")
-    if src == "youthcenter_policy":
-        df = pd.concat([df, picks()], ignore_index=True)
+    rows = fix_dates(pd.concat([df, picks()], ignore_index=True)) if src == "youthcenter_policy" else df.to_dict("records")
     items, details = [], []
-    for r in df.to_dict("records"):
+    for r in rows:
         iid = item_id(source, key(r))
         detail = tuple(convert(c, r[c]) for c in cols)
         sido, gu = regions(src, r)
