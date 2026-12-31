@@ -6,15 +6,16 @@ import numpy as np
 
 from . import search
 from . import answer as answer_module
-from .answer import GUEST, MORE_QUESTION, PERSONAL_MARK, age_on, answer, cited_hits, same_region_left, same_topic_left, soften_count, describe_hit, describe_profile, has_more, needs_review, next_question, only_bundled, won
+from .answer import GUEST, UNVERIFIED, MORE_QUESTION, PERSONAL_MARK, age_on, answer, cited_hits, same_region_left, same_topic_left, soften_count, describe_hit, describe_profile, has_more, needs_review, next_question, only_bundled, won
 from .editions import asks_past, group_editions, newer_edition
 from .route import choice_result, is_wide, parse_groups, parse_keywords
 from .conditions import used_conditions
 from .schemas import (
-    ChoiceResult, Condition, ConditionCheck, ConditionResult, DocMeta, Document, Eligibility, Household, JobStatus, LlmReply, Message, PolicyMeta, Profile, RagInput, Round, SearchHit, Sido, Source, SourceGroup, Verdict,
+    Answer, ChoiceResult, Condition, ConditionCheck, ConditionResult, DocMeta, Document, Eligibility, Household, JobStatus, LlmReply, Message, PolicyMeta, Profile, RagInput, Round, SearchHit, Sido, Source, SourceGroup, Verdict,
 )
 from .shortlist import distance, shortlist
 from .understand import refers_back
+from .verify import Basis, Problem, verify
 from .search import FORMS, Bm25, course_name, fill_seats, grams, is_common, is_named, is_over, is_told, left_out, only_in, is_past_policy, load_vectors, merge, notice_url, open_rounds, top
 
 
@@ -265,6 +266,42 @@ def main() -> None:
     assert not is_named(course_name("제과기능사 실기반"), "제과 과정 추천해 줘")
     assert not is_named(course_name("『주말』 영상편집"), "주말반 영상편집 과정")   # 짧은 이름은 한 글자만 어긋나도 콕 집어 물은 것이 아니다
     assert is_common("애견미용사3급과정", {"애견미용사3급자격증"}) and not is_common("애견미용사3급속성반", {"애견미용사3급자격증"})
+
+    papers = ["계약금: 1,392만 4,600원\n잔금: 1억 2,532만 1,400원\n접수 기간: 2026년 12월 21일 ~ 2027년 1월 5일", "제목: [261215] 청년 지원\n지원 내용: 월 30~50만원\n마감 '27.1.8."]
+
+    def wrong(text: str, asked: str = "보증금 1000이야") -> list[Problem]:
+        return [i.problem for i in verify(text, Basis(documents=papers, given="연소득: 3,600만원", asked=asked, earlier="잔금은 7억원이에요.", today=date(2026, 12, 31)))]
+
+    for right in ("계약금과 잔금을 합치면 1억 3,924만 6,000원이에요.[1]", "월 30만 원이에요.[2]", "1월 5일까지라 5일 남았어요.[1]", "2027년 1월 8일까지예요.[2]", "보증금 1,000만원은 맞아요.[1]",
+                  "[261215] 청년 지원이 있어요.[2]", "신청은 12월 21일~1월 5일이에요.[1]", "공고마다 2만 명을 뽑고 만 34세까지예요.[2]", "월 50만원을 1년 받으면 모두 600만원이에요.[2]", "잔금은 1억 2,532만 1,400원이에요.", "연소득 3,600만원은 맞아요.[1]", "월 30만원씩 받고 50만원씩 모으면 3년에 모두 2,880만원이에요.[2]", "1월 11~17일을 둘째 주로 봤어요.", "앞에서 말한 잔금은 7억원이에요.",
+                  "이번 주말(2027년 1월 2~3일)에 하는 것은 없어요.[1]"):
+        assert not wrong(right), right
+    assert wrong("계약금은 1,392만 5,600원이에요.[1]") == [Problem.AMOUNT] and wrong("1월 6일까지예요.[1]") == [Problem.DATE]
+    assert wrong("월 50만원이에요.[1]") == [Problem.AMOUNT]   # 다른 공고의 금액을 옮겨 적은 것
+    assert wrong("1월 5일까지라 6일 남았어요.[1]") == [Problem.DAYS_LEFT] and wrong("있어요.[1][3]") == [Problem.NUMBER]
+    assert not wrong("청년주택: 1억 3,924만 6,000원[1]", "잔금까지 합치면 얼마야?") and wrong("청년주택: 1억 3,924만 6,000원[1]") == [Problem.AMOUNT]
+    assert wrong("계약금은 1,392만 4,000만원이에요.[1]") == [Problem.AMOUNT]
+    assert wrong("잔금은 7억원이에요.[1]") == [Problem.AMOUNT]   # 앞 답에 있어도 번호를 댄 공고에 없으면 틀린 것이다
+
+    def checked(*replies: str) -> tuple[Answer, list[list[Message]]]:
+        left, sent = list(replies), []
+
+        def fake(_: str, messages: list[Message]) -> LlmReply:
+            sent.append(messages)
+            return LlmReply(text=left.pop(0), input_tokens=1, output_tokens=1)
+
+        paid = [hits[0].model_copy(update={"text": "지원 내용: 월 20만원"})]
+        with patch.object(answer_module, "chat", fake):
+            return answer(RagInput(question="얼마야?", today=date(2026, 12, 23)), paid, []), sent
+
+    result, sent = checked("월 20만원이에요.[1]")
+    assert result.text == "월 20만원이에요.[1]" and len(sent) == 1   # 맞으면 다시 부르지 않는다
+    result, sent = checked("월 30만원이에요.[1]", "월 20만원이에요.[1]")
+    assert result.text == "월 20만원이에요.[1]" and result.input_tokens == 2 and "문서에 없는 금액: 30만원" in sent[1][-1].content
+    result, sent = checked("월 30만원이에요.[1]", "월 40만원이에요.[1]")
+    assert result.text == UNVERIFIED and [h.doc_id for h in result.cited] == ["d1"] and len(sent) == 2
+    result, sent = checked("모두 777만원이에요.[1]", "20만원에 이것저것 더해 모두 777만원이에요.[1]")
+    assert "777만원" in result.text and len(sent) == 2   # 계산한 금액만 남았으면 답을 버리지 않는다
     print("통과")
 
 

@@ -4,9 +4,10 @@ from collections import defaultdict
 from datetime import date, timedelta
 
 from .llm import chat
-from .schemas import Answer, ConditionCheck, ConditionResult, Household, Message, Profile, RagInput, Role, SearchHit, Source, Verdict
+from .schemas import Answer, ConditionCheck, ConditionResult, Household, LlmReply, Message, Profile, RagInput, Role, SearchHit, Source, Verdict
 from .shortlist import REGION_LINE, Shortlist
 from .understand import refers_back
+from .verify import CITATION, Basis, Issue, verify
 
 UNKNOWN = "모름"
 EMPTY = "없음"
@@ -15,7 +16,6 @@ EOK = 100_000_000
 PRIVATE_FIELDS = {"birthDate", "emailAlert"}   # 생년월일은 만 나이로 바꿔 보내고, 알림 동의는 답변에 필요 없다
 NOT_LETTER = re.compile(r"[^0-9A-Za-z가-힣]")
 BUNDLE = re.compile(r"(?:\[\d+(?:\s*,\s*\d+)*\]\s*){3,}|\[\d+(?:\s*,\s*\d+){2,}\]")   # 번호 셋 이상을 붙여 쓴 것
-CITATION = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
 TRAINING_SEARCH_URL = "https://www.work24.go.kr/hr/a/a/1100/trnnCrsInf.do"   # 고용24 훈련과정 검색 화면
 JUDGED_MARK = "[자격 답]"   # LLM이 붙이고 코드가 뗀다. 서류나 날짜만 물은 답에 '다른 조건으로 확인하기'가 나오지 않게 한다
 MARKS = re.compile(r"\**\[(?:내 조건|자격 답)\]\**")   # LLM이 표시를 굵게 쓰면 별표만 화면에 남아 함께 뗀다
@@ -392,14 +392,37 @@ def training_note(cited: list[SearchHit]) -> str:
     return f"\n\n훈련과정은 모집이 끝났을 수 있으니 [고용24]({link})에서 확인해 주세요."
 
 
+# 두 번 다 틀렸을 때 답 대신 보여 주는 말. 틀린 금액이나 마감일을 보여 주느니 원문으로 보낸다
+UNVERIFIED = "찾은 내용이 공고와 정확히 맞는지 확인하지 못했어요. 아래 공고에서 금액과 날짜를 직접 확인해 주세요."
+UNVERIFIED_NO_SOURCE = "정확한 내용을 확인하지 못했어요. 궁금한 혜택의 이름이나 분야를 넣어 다시 물어봐 주세요."
+FIX = """방금 쓴 답에 문서와 맞지 않는 곳이 있다. 아래에 적은 곳만 고치고, 나머지는 그대로 두어 답 전체를 처음과 같은 규칙과 모양으로 다시 쓴다.
+- 그 줄에 번호를 붙인 문서에서 맞는 값을 찾아 쓴다. 값은 맞는데 다른 문서의 것이면 번호를 그 문서의 것으로 바꾼다.
+- 문서의 값을 합치거나 곱해 맞게 계산한 금액이면 빼지 말고, 무엇을 합치거나 곱했는지 같은 줄에 밝힌다.
+- 어느 문서에도 없고 계산한 값도 아니면 그 값을 빼고 공고에서 확인하라고 한다.
+- 고쳤다거나 다시 썼다는 말은 하지 않는다.
+
+[맞지 않는 곳]
+"""
+
+
+def describe_issue(issue: Issue) -> str:
+    return f"- {issue.problem}: {issue.value} (이 줄: {issue.line.strip()})"
+
+
+def shown_text(raw: str) -> str:
+    """LLM의 답에서 코드만 읽는 줄과 표시를 뗀, 화면에 보일 글"""
+    return MARKS.sub("", FOLLOW_LINE.sub("", MORE_LINE.sub("", raw))).strip()
+
+
 def answer(request: RagInput, hits: list[SearchHit], verdicts: list[Verdict], chosen: Shortlist | None = None) -> Answer:
-    documents = "\n\n".join(describe_hit(n, h, verdicts) for n, h in enumerate(hits, start=1))
+    documents = [describe_hit(n, h, verdicts) for n, h in enumerate(hits, start=1)]
     wide = chosen is not None and bool(chosen.note)
     scope = f"[찾은 범위]\n{chosen.note}\n\n" if wide else ""
-    prompt = (
+    given = (
         f"[기준 날짜]\n오늘 {request.today}, 내일 {request.today + timedelta(days=1)}\n\n[프로필]\n{describe_profile(request.profile, request.today, request.household)}\n\n"
-        f"{scope}[문서]\n{documents or EMPTY}\n\n[질문]\n{request.question}"
+        f"{scope}"
     )
+    prompt = "{}[문서]\n{}\n\n[질문]\n{}".format(given, "\n\n".join(documents) or EMPTY, request.question)
     system = SYSTEM + (REVIEW if needs_review(verdicts) else "") + (EXCEPTION if misses_column(verdicts) else "")
     back = refers_back(request.question, request.history)
     system += BACK if back else LIST if wide else ""
@@ -410,8 +433,27 @@ def answer(request: RagInput, hits: list[SearchHit], verdicts: list[Verdict], ch
         system += ASK_JOB
     # 출처 줄은 앞 답의 공고를 찾는 데만 쓴다. 그대로 보여 주면 LLM이 새 답에도 따라 쓴다
     history = [Message(role=m.role, content=SOURCES_LINE.sub("", m.content).strip()) for m in request.history]
-    reply = chat(system, [*history, Message(role=Role.USER, content=prompt)])
-    text = MARKS.sub("", FOLLOW_LINE.sub("", MORE_LINE.sub("", reply.text))).strip()
+    messages = [*history, Message(role=Role.USER, content=prompt)]
+    reply = chat(system, messages)
+    text = shown_text(reply.text)
+    basis = Basis(
+        documents=documents, given=given, today=request.today,
+        asked="\n".join([request.question, *(m.content for m in history if m.role is Role.USER)]),
+        earlier="\n".join(m.content for m in history if m.role is Role.ASSISTANT),
+    )
+    if issues := verify(text, basis):
+        # 여러 번 고치게 하면 그만큼 기다려야 해서 한 번만 한다
+        fix = FIX + "\n".join(map(describe_issue, issues))
+        again = chat(system, [*messages, Message(role=Role.ASSISTANT, content=reply.text), Message(role=Role.USER, content=fix)])
+        reply = LlmReply(text=again.text, input_tokens=reply.input_tokens + again.input_tokens, output_tokens=reply.output_tokens + again.output_tokens)
+        text = shown_text(reply.text)
+        # 계산한 금액은 맞게 계산해도 걸릴 수 있다. 계산 과정을 밝혀 다시 쓰게 했으니 그것만 남았으면 답을 버리지 않는다
+        if any(not i.calculated for i in verify(text, basis)):
+            sources = cited_hits(text, hits) or hits[:MANY]
+            return Answer(
+                text=UNVERIFIED if sources else UNVERIFIED_NO_SOURCE, cited=sources, personal=False, judged=False, follow=None, more=False,
+                input_tokens=reply.input_tokens, output_tokens=reply.output_tokens,
+            )
     mentioned = cited_hits(text, hits)
     bundled = only_bundled(request.question, text, mentioned, hits)
     cited = [h for h in mentioned if h not in bundled]
