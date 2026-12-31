@@ -155,6 +155,14 @@ class ThreadSpotTest {
     }
 
     @Test
+    void 더_묻지_않고_바로_초안이_나와도_찾는다() throws Exception {
+        db.sql("update thread_doc set content = replace(content, '\"asked\":true', '\"asked\":false') where thread_id = ? and doc_type = 'ANSWERS'").param(thread).update();
+        send("/drafts").andExpect(status().isOk()).andExpect(jsonPath("$.draft.sections[0].text").value("초안"));
+        until(() -> saved() == 1);
+        assertThat(asked).hasSize(1);
+    }
+
+    @Test
     void 실패해도_초안과_승인은_되고_받을_때_다시_찾는다() throws Exception {
         code = 502;
         send("/drafts").andExpect(status().isOk()).andExpect(jsonPath("$.draft.sections[0].text").value("초안"));

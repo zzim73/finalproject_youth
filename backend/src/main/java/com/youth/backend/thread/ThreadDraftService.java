@@ -107,6 +107,7 @@ public class ThreadDraftService {
             add(in, reply.path("questions"), true);
             return finish(userId, threadId, in, null);
         }
+        if (!in.answers.path("asked").asBoolean(false)) spots.start(userId, threadId); // 더 묻지 않고 바로 쓴 글이라 아직 찾지 않았다
         in.answers.put("asked", true); // 다시 쓸 때는 더 묻지 않는다
         return finish(userId, threadId, in, draft(in, reply));
     }
