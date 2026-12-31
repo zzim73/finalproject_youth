@@ -51,6 +51,14 @@ cd backend && ./gradlew bootRun                         # http://localhost:8080 
 .venv/bin/python -m unittest discover tests                # 시험 (인터넷·DB 없이)
 ```
 
+마감 알림 메일은 서류를 만들던 공고가 3일 안에 마감될 때, 메일 알림을 켠 회원에게 한 번만 보낸다. MCP 도구(`app/mail/server.py`)가 Gmail로 보낸다 (`.env`에 `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD`, `MAIL_TO`, `DATABASE_URL` 필요).
+
+```bash
+.venv/bin/python -m app.mail.remind                       # 보내지 않고 보기만
+.venv/bin/python -m app.mail.remind --send                # 보내기 (MAIL_TO에 적은 시험 주소로)
+.venv/bin/python -m app.mail.remind --send --thread 1     # 마감이 멀어도 서류 1번으로 한 통 (시연용)
+```
+
 데이터를 새로 모을 때만: `.venv/bin/python crawler/crawl.py` (약 1시간, 중단 후 재실행 시 이어받기)
 
 ## 데이터 처리 (`analysis/`)

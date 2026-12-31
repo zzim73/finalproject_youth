@@ -16,3 +16,4 @@ olefile
 pdfplumber
 python-multipart
 sentence-transformers
+mcp>=2
