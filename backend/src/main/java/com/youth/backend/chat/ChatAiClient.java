@@ -37,9 +37,9 @@ class ChatAiClient {
         this.json = json;
     }
 
-    /** 찾은 공고 목록 */
+    /** 찾은 공고 목록(hits)과, 무엇을 찾는지 되물을 말(ask, 없으면 null) */
     JsonNode search(SearchRequest request) {
-        return call("공고 검색", "/internal/ai/chat/search", request, "hits").path("hits");
+        return call("공고 검색", "/internal/ai/chat/search", request, "hits");
     }
 
     /** 답과 출처 */

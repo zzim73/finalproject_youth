@@ -80,7 +80,7 @@ class ChatApiTest {
                 boolean broken = "고장".equals(mode);
                 String reply = broken ? "{\"detail\":{\"code\":\"AI_FAILED\",\"message\":\"공고 검색을 준비하지 못했어요\"}}"
                         : first ? STARTERS
-                        : search ? "{\"hits\":[{\"doc_id\":\"d1\",\"item_ids\":[\"policy:1\",\"policy:2\"],\"title\":\"월세 지원\"}]}"
+                        : search ? "{\"hits\":[{\"doc_id\":\"d1\",\"item_ids\":[\"policy:1\",\"policy:2\"],\"title\":\"월세 지원\"}],\"ask\":\"무엇을 찾으세요?\"}"
                         : "{\"reply\":\"나이가 안 맞아요[1]\",\"sources\":[{\"number\":1,\"title\":\"월세 지원\",\"url\":null}]}";
                 x.getResponseHeaders().set("Content-Type", "application/json");
                 x.sendResponseHeaders(broken ? 500 : 200, 0);
@@ -122,7 +122,7 @@ class ChatApiTest {
         assertThat(gotKey).isEqualTo("test-key");
         // Python(app/rag/schemas.py)이 읽는 이름과 값 그대로여야 한다
         assertThat(gotAnswerBody).contains("월세 지원 돼?", "\"birthDate\":\"1990-01-02\"", "\"regionGu\":\"마포구\"", "\"doc_id\":\"d1\"",
-                "\"itemId\":\"policy:1\"", "\"result\":\"미충족\"");
+                "\"itemId\":\"policy:1\"", "\"result\":\"미충족\"", "\"ask\":\"무엇을 찾으세요?\"");
     }
 
     @Test

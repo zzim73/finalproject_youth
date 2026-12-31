@@ -81,11 +81,12 @@ class ChatService {
     }
 
     JsonNode ask(Long userId, ChatRequest request) {
-        JsonNode hits = ai.search(new SearchRequest(request.messages()));
+        JsonNode found = ai.search(new SearchRequest(request.messages()));
+        JsonNode hits = found.path("hits");
         // 바꾼 조건은 이번 답에만 쓰고 저장하지 않는다
         ProfileDto profile = request.profile() != null ? request.profile() : profiles.get(userId);
         List<String> itemIds = new ArrayList<>();
         for (JsonNode hit : hits) for (JsonNode id : hit.path("item_ids")) itemIds.add(id.asString());
-        return ai.answer(new AnswerRequest(request.messages(), profile, request.household(), hits, eligibility.judge(itemIds, profile)));
+        return ai.answer(new AnswerRequest(request.messages(), profile, request.household(), hits, eligibility.judge(itemIds, profile), found.get("ask")));
     }
 }
