@@ -6,16 +6,16 @@ import numpy as np
 
 from . import search
 from . import answer as answer_module
-from .answer import GUEST, MORE_QUESTION, PERSONAL_MARK, age_on, answer, cited_hits, describe_hit, describe_profile, has_more, needs_review, next_question, only_bundled, won
+from .answer import GUEST, MORE_QUESTION, PERSONAL_MARK, age_on, answer, cited_hits, same_region_left, same_topic_left, soften_count, describe_hit, describe_profile, has_more, needs_review, next_question, only_bundled, won
 from .editions import asks_past, group_editions, newer_edition
-from .route import choice_result, parse_groups
+from .route import choice_result, is_wide, parse_groups, parse_keywords
 from .conditions import used_conditions
 from .schemas import (
     ChoiceResult, Condition, ConditionCheck, ConditionResult, DocMeta, Document, Eligibility, Household, JobStatus, LlmReply, Message, PolicyMeta, Profile, RagInput, Round, SearchHit, Sido, Source, SourceGroup, Verdict,
 )
 from .shortlist import distance, shortlist
 from .understand import refers_back
-from .search import FORMS, Bm25, course_name, fill_seats, grams, is_named, is_past_policy, load_vectors, merge, notice_url, open_rounds, top
+from .search import FORMS, Bm25, course_name, fill_seats, grams, is_common, is_named, is_over, is_told, left_out, only_in, is_past_policy, load_vectors, merge, notice_url, open_rounds, top
 
 
 class FakeDb:
@@ -60,18 +60,19 @@ def main() -> None:
         assert sorted(db.rows) == ["a", "b", "b2", "c", "d"]   # 같은 글에 회차만 늘어도 그 공고의 줄이 생긴다
 
     crowd = list(range(20))
-    assert fill_seats(crowd, [], set()) == crowd[:10]
-    assert fill_seats(crowd, [crowd], set()) == crowd[:10]
+    assert fill_seats(crowd, [], set(), 10) == crowd[:10]
+    assert fill_seats(crowd, [crowd], set(), 10) == crowd[:10]
+    assert fill_seats(crowd, [crowd], set(), 15) == crowd[:15]
     # 전체 순위에 없는 출처도 3자리는 받고, 전체 10자리는 넘지 않는다
-    assert fill_seats(crowd, [crowd, [90, 91, 92, 93]], set()) == [0, 1, 2, 3, 4, 5, 6, 90, 91, 92]
+    assert fill_seats(crowd, [crowd, [90, 91, 92, 93]], set(), 10) == [0, 1, 2, 3, 4, 5, 6, 90, 91, 92]
     # 지난 정책은 가장 높은 하나만 남고, 빈자리와 보장 자리는 다음 순위가 채운다
-    assert fill_seats(crowd, [crowd], {1, 2, 5}) == [0, 1, 3, 4, 6, 7, 8, 9, 10, 11]
-    assert fill_seats(crowd, [crowd, [90, 91, 92, 93]], {0, 1, 2, 90}) == [0, 3, 4, 5, 6, 7, 8, 91, 92, 93]
+    assert fill_seats(crowd, [crowd], {1, 2, 5}, 10) == [0, 1, 3, 4, 6, 7, 8, 9, 10, 11]
+    assert fill_seats(crowd, [crowd, [90, 91, 92, 93]], {0, 1, 2, 90}, 10) == [0, 3, 4, 5, 6, 7, 8, 91, 92, 93]
 
     # 보장 자리가 10개를 넘거나 같은 문서가 두 출처에 있어도 10개까지, 한 번씩만
-    many = fill_seats(crowd, [[n, n + 1, n + 2] for n in (0, 30, 60, 90)], set())
+    many = fill_seats(crowd, [[n, n + 1, n + 2] for n in (0, 30, 60, 90)], set(), 10)
     assert len(many) == len(set(many)) == 10
-    assert fill_seats(crowd, [crowd, crowd], set()) == crowd[:10]
+    assert fill_seats(crowd, [crowd, crowd], set(), 10) == crowd[:10]
 
     def past(source: Source, end: date | None) -> bool:
         doc = Document(doc_id="", source=source, item_ids=["i"], text="", meta=DocMeta(apply_end=end))
@@ -82,6 +83,13 @@ def main() -> None:
     assert not past(Source.POLICY, date(2026, 1, 1))
     assert not past(Source.POLICY, None)
     assert not past(Source.RECRUIT, date(2025, 4, 1))
+
+    def over(source: Source, end: date | None, text: str = "") -> bool:
+        return is_over(Document(doc_id="", source=source, item_ids=["i"], text=text, meta=DocMeta(apply_end=end)), date(2026, 12, 30))
+
+    assert over(Source.RECRUIT, date(2026, 12, 29)) and not over(Source.RECRUIT, date(2026, 12, 30)) and not over(Source.HOUSING_RENT, None)
+    assert over(Source.CULTURE, None, "행사 기간: 2026년 9월 1일 ~ 2026년 9월 19일") and not over(Source.CULTURE, None, "행사 기간: 2026년 9월 1일 ~ 2027년 1월 3일")
+    assert not over(Source.POLICY, date(2026, 3, 1))   # 끝난 정책은 다음 모집의 단서라 남긴다
 
     def policy(name: str, region: str, agency: str, end: date | None, registered: int) -> Document:
         meta = DocMeta(apply_end=end, policy=PolicyMeta(name=name, regions=[region], agency=agency, registered_year=registered))
@@ -150,6 +158,11 @@ def main() -> None:
     assert len(parse_groups("정책,채용,훈련,주택")) == 3
 
     assert choice_result("정책, 채용") is ChoiceResult.CHOSEN
+    two_lines = "정책\n검색어: 임대주택, 주택, 목록"
+    assert parse_groups(two_lines) == [SourceGroup.POLICY] and not is_wide(two_lines)   # 검색어에 든 자료 이름은 고른 것이 아니다
+    assert parse_keywords(two_lines) == "임대주택, 주택, 목록" and parse_keywords("채용, 목록") == ""
+    assert choice_result("없음\n검색어: ") is ChoiceResult.NONE
+    assert parse_groups("채용 목록") == [SourceGroup.RECRUIT] and is_wide("채용 목록")   # 쉼표를 빼고 쓴 것
     assert choice_result("없음.") is ChoiceResult.NONE
     assert choice_result("") is choice_result("관련 자료를 고를 수 없음") is ChoiceResult.UNREADABLE
 
@@ -193,12 +206,27 @@ def main() -> None:
     assert has_more("빵 배울래", five[:1], five[1:2], five) and not has_more("빵 배울래", five[:3], [], five)   # 넷보다 적게 말했으면 다 말한 것이다
     assert not has_more(MORE_QUESTION, [], five[:1], five)
 
+    shows = [five[5].model_copy(update={"doc_id": f"s{n}", "open": True, "title": f"무료전시 {n}", "text": f"행사명: 전시\n지역: 서울 {gu}"}) for n, gu in enumerate(["중구", "중구", "중구", "종로구"])]
+    assert same_region_left("중구에서 하는 것만", shows[:2], shows) and not same_region_left("중구에서 하는 것만", shows[:3], shows)
+    assert not same_region_left("서울 중구 전시", shows[:3], shows) and not same_region_left("중구 전시 언제까지야?", shows[:1], shows)
+    assert not same_region_left("전시 보고 싶어", shows[:2], shows)
+    assert same_topic_left("무료전시 있어?", shows[:3], shows) and not same_topic_left("무료전시 있어?", shows, shows) and not same_topic_left("무료전시 언제까지야?", shows[:1], shows)
+    known = {"서울", "경기", "강남구", "송파구", "중구", "하남시"}
+    for asked, out in [("강남 말고 다른 데는?", {"강남구"}), ("송파구 빼고 전시 보여줘", {"송파구"}), ("서울이 아닌 곳", {"서울"}), ("서울시랑 경기도 제외하고", {"서울", "경기"}),
+                       ("서울 강남구에서 하는 거 말고", {"강남구"}), ("하남시 말고", {"하남시"}), ("강남구 요리 과정 말고 제빵 과정", set()), ("중구에서 하는 것만", set()), ("꼭 서울이 아니어도 돼", set())]:
+        assert left_out(asked, known) == out, (asked, left_out(asked, known))
+    assert only_in(doc("행사명: 전시\n지역: 서울 강남구", "p"), {"강남구"}) and not only_in(doc("채용: 가\n근무지역: 서울, 부산", "p"), {"서울"}) and not only_in(doc("행사명: 전시\n지역: 서울 강남구", "p"), set())
+    course = doc("훈련과정: 제과 과정\n훈련기관: 가나학원", "t")
+    assert is_told(course, "제과 과정", "제과과정가나학원에서") and not is_told(course, "제과 과정", "제과과정다라학원에서")   # 이름이 같은 다른 학원의 과정은 남긴다
+    assert soften_count("중구 전시는 두 곳이에요.\n모두 2건이에요.") == "중구 전시는 먼저 두 곳 소개할게요.\n모두 2건이에요."
+    assert soften_count("서울 정책이 2건 있어요.[1]") == "서울 정책이 있어요.[1]" and soften_count("하루 남았어요.") == "하루 남았어요."
+
     def follow(line: str, cited: list[SearchHit]) -> str | None:
         return next_question(f"답[1]\n[이어서] {line}", cited, five, [Message(role="user", content="서류는 뭐야?")], "빵 배울래")
     assert follow("비용은 얼마야?[1]", five[:1]) == "비용은 얼마야?"
     assert follow("비용은 얼마야?[2]", five[:1]) is follow("비용은 얼마야?", five[:1]) is follow("서류는 뭐야?[1]", five[:1]) is None   # 안내하지 않은 공고, 근거 없음, 이미 한 질문
     assert follow("이 공고들의 신청 조건을 비교해 줘[1]", five[:1]) is None and follow("이 공고들의 신청 조건을 비교해 줘[1][2]", five[:2])
-    assert not has_more(MORE_QUESTION, five[:4], [], five) and has_more(MORE_QUESTION, five[:4], five[4:5], five)
+    assert has_more(MORE_QUESTION, five[:4], [], five) and not has_more(MORE_QUESTION, five[:3], [], five)
 
     # 프로필이 비었을 때만 가볍게 묻는 지시를 붙이고, 표시는 답에서 떼어 낸다
     systems: list[str] = []
@@ -235,6 +263,8 @@ def main() -> None:
     assert [r.item_id for r in open_rounds(training, new_year)] == ["i4", "i5"]   # 오늘 시작하는 회차는 남긴다
     assert is_named(course_name("『단기속성』 엑셀(Excel) 기초 코스"), "단기속성 엑셀 기초 코스 신청할 수 있어?")
     assert not is_named(course_name("제과기능사 실기반"), "제과 과정 추천해 줘")
+    assert not is_named(course_name("『주말』 영상편집"), "주말반 영상편집 과정")   # 짧은 이름은 한 글자만 어긋나도 콕 집어 물은 것이 아니다
+    assert is_common("애견미용사3급과정", {"애견미용사3급자격증"}) and not is_common("애견미용사3급속성반", {"애견미용사3급자격증"})
     print("통과")
 
 

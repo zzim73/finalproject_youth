@@ -224,6 +224,7 @@ class SourceChoice(BaseModel):
     groups: list[SourceGroup]
     result: ChoiceResult
     wide: bool   # 찾는 내용 없이 종류 전체를 훑어 달라는 질문
+    keywords: str = ""   # 질문의 일상말을 공고에서 쓰는 말로 바꾼 것
     input_tokens: int
     output_tokens: int
 
@@ -268,6 +269,7 @@ class SearchHit(BaseModel):
     started: bool = False   # 모든 회차가 이미 시작한 훈련
     open_total: int | None = None   # 넓은 목록 질문에서 찾았으면, 같은 종류에서 지금 신청할 수 있는 공고 수
     has_forms: bool = False   # 지금 신청할 수 있고 제출할 서류 이름이 적힌 정책
+    open: bool = False   # 지금 신청하거나 볼 수 있다
     past_year: int | None = None   # 신청이 작년이나 그 전에 끝났고 새 공고가 없는 정책이면 끝난 해
 
 

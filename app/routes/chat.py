@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from ..rag.answer import CITATION, answer
+from ..rag.answer import CITATION, answer, told_before
 from ..rag.conditions import used_conditions
 from ..rag.llm import LlmError
 from ..rag.route import choose_sources
@@ -90,9 +90,9 @@ class ChatError(HTTPException):
         self.message = message
 
 
-def locked_search(query: str, groups: list[SourceGroup], today: date, wide: bool = False) -> list[SearchHit]:
+def locked_search(query: str, groups: list[SourceGroup], today: date, wide: bool = False, keywords: str = "", told: str = "") -> list[SearchHit]:
     with _search_lock:
-        return search(query, groups, today, wide)
+        return search(query, groups, today, wide, keywords, told)
 
 
 def warm_up() -> None:
@@ -125,7 +125,7 @@ def find(request: RagInput) -> list[SearchHit]:
         query = understand(request.question, request.history)
         choice = choose_sources(query.text)
         # run.py와 같은 규칙: 혜택과 무관한 말에는 문서를 붙이지 않는다
-        return [] if choice.result is ChoiceResult.NONE else locked_search(query.text, choice.groups, request.today, choice.wide)
+        return [] if choice.result is ChoiceResult.NONE else locked_search(query.text, choice.groups, request.today, choice.wide, choice.keywords, told_before(request))
     except LlmError as e:
         raise ChatError(502, "AI_FAILED", str(e)) from e
     except (OSError, RuntimeError) as e:

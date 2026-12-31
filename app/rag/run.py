@@ -10,7 +10,7 @@ import time
 from datetime import date, datetime
 
 from .. import config
-from .answer import answer
+from .answer import answer, told_before
 from .route import choose_sources
 from .schemas import ChoiceResult, EvalCase, Profile, RunRecord
 from .search import mentioned, search
@@ -37,7 +37,7 @@ def run_case(case: EvalCase) -> RunRecord:
         record.output_tokens += choice.output_tokens
         print(f"검색한 글: {query.text}\n고른 출처: {', '.join(choice.groups) or choice.result}\n검색된 문서:")
         # 혜택과 무관한 말에 억지로 찾은 문서를 붙이면 비용만 들고 답에 섞일 수 있다
-        hits = mentioned(case.question, case.history, case.today) or ([] if choice.result is ChoiceResult.NONE else search(query.text, choice.groups, case.today, choice.wide))
+        hits = mentioned(case.question, case.history, case.today) or ([] if choice.result is ChoiceResult.NONE else search(query.text, choice.groups, case.today, choice.wide, choice.keywords, told_before(case)))
         chosen = shortlist(case, hits, verdicts=[])
         hits = chosen.hits
         record.retrieved = [h.doc_id for h in hits]
