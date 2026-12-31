@@ -55,22 +55,26 @@ function inline(s) {
 }
 
 // ---------- 출처 ----------
-const sourceRow = (s) => /^https?:\/\//.test(s.url || '')
-  ? `<a class="source" href="${esc(s.url)}" target="_blank" rel="noopener"><span>${esc(s.title)}</span><img src="assets/icon-link.svg" alt="새 탭에서 열기"></a>`
-  : `<div class="source"><span>${esc(s.title)}</span><small>링크 없음</small></div>`;
 const KIND = { policy: '정책', recruit: '채용', training: '훈련', culture: '문화행사', housing_rent: '임대주택', housing_sale: '분양주택' };
-// 같은 종류는 한 번만 이름을 붙여 묶는다. 예전에 저장한 대화에는 종류가 없어 이름 없이 보여 준다
-function sourceGroups(sources) {
-  return [...new Set(sources.map(s => s.kind))].map(kind =>
-    `<section class="source-info">${KIND[kind] ? `<h3>${KIND[kind]}</h3>` : ''}${sources.filter(s => s.kind === kind).map(sourceRow).join('')}</section>`).join('');
+const dayKey = () => new Date().toLocaleDateString('sv');
+// 값은 서버가 공고에서 읽은 것(app/rag/card.py). 예전에 저장한 대화에는 없어 이름과 링크만 보여 준다
+function sourceCard(s, today) {
+  const status = today && s.card?.status;   // "오늘 마감"은 답한 날에만 맞는 말이라 다음 날부터는 뺀다
+  const link = /^https?:\/\//.test(s.url || '')
+    ? `<a href="${esc(s.url)}" target="_blank" rel="noopener" aria-label="${esc(s.title)} 원문 보기, 새 탭에서 열기">${s.kind === 'culture' ? '행사 정보' : '공고 원문'} 보기<img src="assets/icon-link.svg" alt=""></a>`
+    : '<small>연결된 공고 링크가 없어요</small>';
+  return `<article class="card"><p>${KIND[s.kind] ?? '공고'}${status ? `<b class="${esc(status.tone)}">${esc(status.text)}</b>` : ''}</p><h3>${esc(s.title)}</h3>${
+    s.card?.facts.length ? `<dl>${s.card.facts.map((f) => `<dt>${esc(f.label)}</dt><dd>${esc(f.value)}</dd>`).join('')}</dl>` : ''}${link}</article>`;
 }
+// 답에 이미 적은 내용을 되풀이하지 않게, 카드는 누르면 오른쪽(휴대폰은 아래)에서 연다
 function sourceList(sources = []) {
-  if (sources.length < 2) return sourceGroups(sources);
-  return `<button type="button" class="many" data-act="sources"><img src="assets/icon-file.svg" alt=""><b>출처 ${sources.length}건</b><span>${esc(sources[0].title)}</span><img src="assets/icon-chevron-blue.svg" alt=""></button>`;
+  if (!sources.length) return '';
+  return `<button type="button" class="many" data-act="sources"><img src="assets/icon-file.svg" alt=""><b>공고 ${sources.length}건</b><span>${esc(sources[0].title)}</span><img src="assets/icon-chevron-blue.svg" alt=""></button>`;
 }
 function openSources(m) {
-  $('sources').querySelector('div').innerHTML = sourceGroups(m.sources);
+  $('sources').querySelector('div').innerHTML = m.sources.map((s) => sourceCard(s, m.day === dayKey())).join('');
   $('sources').showModal();
+  $('sources').scrollTop = 0;
 }
 $('sources').onclick = (e) => { if (e.target === $('sources')) $('sources').close(); };   // 바깥을 누르면 닫기
 
@@ -278,11 +282,14 @@ async function openConditions(c, m) {
       if (text === String(toField(key, mine[key]))) delete changed[key];
       else changed[key] = fromField(key, text);
     }
-    if (!Object.keys(changed).length) { form.querySelector('.error').textContent = '내 정보와 다른 조건을 하나 이상 골라 주세요.'; return; }
-    trying.set(c.id, changed);
+    if (!Object.keys(changed).length && !trying.has(c.id)) { form.querySelector('.error').textContent = '내 정보와 다른 조건을 하나 이상 골라 주세요.'; return; }
+    if (Object.keys(changed).length) trying.set(c.id, changed); else trying.delete(c.id);   // 모두 되돌렸으면 내 조건으로 다시 답한다
     $('conditions').close();
     // "더 보기"는 앞 질문이 있어야 뜻이 통하므로 원래 질문으로 묻는다. 그 질문부터의 말은 빼야 앞 답의 공고도 다시 판정한다
-    const at = c.messages.findLastIndex((x) => x.role === 'user' && x.content !== MORE);
+    // 여러 번 바꿨으면 같은 질문이 이어져 있으므로 맨 처음 물은 자리까지 올라간다
+    const asked = (end) => c.messages.slice(0, end).findLastIndex((x) => x.role === 'user' && x.content !== MORE);
+    let at = asked();
+    for (let i = asked(at); i >= 0 && c.messages[i].content === c.messages[at].content; i = asked(at)) at = i;
     send(c.messages[at].content, at);
   };
   $('conditions').showModal();
@@ -298,7 +305,7 @@ function showReply(m, last) {
   const next = last && !busy ? [m.more && MORE, m.follow].filter(Boolean) : [];
   const suggestion = next.map((q, i) => `<button class="follow" type="button" data-act="follow${i}">${esc(q)}</button>`).join('');
   const tried = m.tried ? '<p class="tried">바꾼 조건으로 확인한 답이에요.</p>' : '';
-  const change = last && !busy && m.conditions?.length ? `<div class="change"><p>${m.conditions.map((key) => CONDITIONS[key][0].replace(/ \(.*/, '')).join(', ')}에 따라 결과가 달라질 수 있어요.</p><button type="button" data-act="conditions">다른 조건으로 확인하기</button></div>` : '';
+  const change = last && !busy && m.conditions?.length ? `<div class="change"><p>${m.conditions.map((key) => CONDITIONS[key][0].replace(/ \(.*/, '')).join(', ')}에 따라 결과가 달라질 수 있어요.</p><button type="button" data-act="conditions">${m.tried ? '또 다른 조건으로 확인하기' : '다른 조건으로 확인하기'}</button></div>` : '';
   const html = md(m.content, m.sources) + tried + secretaryButton(m.secretary) + sourceList(m.sources) + change;
   return addReply(html + examples + suggestion, {
     sources: () => openSources(m), conditions: () => openConditions(find(current), m), examples: newChat, secretary: openSecretary,
@@ -458,10 +465,12 @@ async function send(text, until) {
   $('q').value = '';
   busy = true; waiting = c.id;
   openChat(c.id);
+  // 바꾼 조건이 맞으면 서버는 더 바꿀 것이 없다고 보지만, 견줘 보는 중이므로 앞에서 고르던 조건을 이어서 보여 준다
+  const before = until === undefined ? [] : c.messages.findLast((m) => m.role === 'assistant')?.conditions ?? [];
   try {
     // 최근 20개만 문맥으로. 화면용 안내는 뺀다
     const data = await ask([...c.messages.slice(0, until ?? -1), c.messages.at(-1)].slice(-20).map((m) => ({ role: m.role, content: m.content.replace(NO_PROFILE, '') + sourceNames(m) })), trying.get(c.id));
-    c.messages.push({ role: 'assistant', content: data.reply, sources: data.sources, secretary: data.secretary, more: data.more, follow: data.follow, conditions: data.conditions, tried: data.tried });
+    c.messages.push({ role: 'assistant', content: data.reply, sources: data.sources, secretary: data.secretary, more: data.more, follow: data.follow, conditions: Object.keys(CONDITIONS).filter((key) => before.includes(key) || data.conditions?.includes(key)), tried: data.tried, day: dayKey() });
     c.updated = Date.now(); save();
   } catch (e) {
     console.error('답변 실패:', e.message);

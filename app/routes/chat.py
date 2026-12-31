@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from ..rag import find as finder
 from ..rag.answer import CITATION, answer
+from ..rag.card import Card, card
 from ..rag.conditions import used_conditions
 from ..rag.llm import LlmError
 from ..rag.schemas import Condition, Found, Household, Message, Profile, RagInput, Role, SearchHit, Source, Verdict
@@ -69,6 +70,7 @@ class CitedSource(BaseModel):
     kind: Source   # 화면이 정책, 훈련 같은 이름으로 바꿔 보여 준다
     title: str
     url: str | None
+    card: Card   # 금액, 기간, 자격처럼 공고에 적힌 값과 마감 표시
     prepare: Preparation | None   # 신청 서류가 있는 공고에만
 
 
@@ -131,7 +133,7 @@ def reply(request: RagInput, hits: list[SearchHit], verdicts: list[Verdict], cha
     except LlmError as e:
         raise ChatError(502, "AI_FAILED", str(e)) from e
     sources = [CitedSource(
-        number=hits.index(h) + 1, kind=h.source, title=h.title, url=h.url,
+        number=hits.index(h) + 1, kind=h.source, title=h.title, url=h.url, card=card(h, request.today),
         prepare=Preparation(item_id=h.item_ids[0], thread_type=ThreadType.POLICY) if h.has_forms else None,
     ) for h in result.cited]
     return ChatOut(
