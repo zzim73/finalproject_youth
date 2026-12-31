@@ -1,6 +1,7 @@
 """검색: 바깥에서는 search()만 부른다. 벡터는 팀 DB(chunk)에 있고, 켤 때 한 번 읽어 메모리에서 비교한다"""
 import hashlib
 import re
+import threading
 from collections import Counter, defaultdict
 from datetime import date, timedelta
 from functools import lru_cache
@@ -14,7 +15,8 @@ from sentence_transformers import SentenceTransformer
 from .. import config
 from .build_search_text import connect, load
 from .editions import asks_past, group_editions, newer_edition
-from .schemas import Document, Message, Round, SearchHit, Source, SourceGroup
+from .schemas import Document, Message, Round, SearchHit, Sido, Source, SourceGroup
+from .shortlist import EVERYWHERE
 from .understand import refers_back
 
 MODEL = "BAAI/bge-m3"
@@ -31,7 +33,10 @@ TOP_K = 15   # 10건이면 "취업 준비 뭐부터 해?"처럼 넓은 질문에
 TOP_K_SHORT = 20   # 행사·주택·훈련은 글이 정책의 3분의 1이라 더 넘겨도 부담이 적고, "중구 전시"처럼 조건으로 찾는 질문에서 덜 빠뜨린다
 # 채용은 접수 중인 것의 절반 넘게 면허가 필요해, 10건만 넘기면 "대전 채용"에서 누구나 볼 만한 공고가 밀려난다
 SHORT_GROUPS = {SourceGroup.RECRUIT, SourceGroup.CULTURE, SourceGroup.HOUSING, SourceGroup.TRAINING}
-MIN_SEATS = 3   # 고른 출처마다 보장하는 자리. 점수순으로만 채우면 한 출처가 상위 자리를 다 차지할 수 있다
+# 고른 출처마다 보장하는 자리. 점수순으로만 채우면 한 출처가 상위 자리를 다 차지할 수 있다.
+# 셋이면 "아이 태어나는데 넓은 집"에서 충북 공고만 들어오고 전국에서 신청하는 신혼·신생아 전세임대가 빠졌다
+MIN_SEATS = 5
+MAX_PAIRED = 3   # 지난해와 견줄 때 두 해의 공고를 짝지어 줄 정책 수
 ONE_YEAR = timedelta(days=365)
 NAMED_RATIO = 0.9   # 과정 이름의 글자가 질문에 이만큼 들어 있으면 그 과정을 콕 집어 물은 것으로 본다
 BRACKETS = re.compile(r"\([^)]*\)|\[[^\]]*\]")
@@ -47,9 +52,6 @@ FORMS = re.compile(r"^제출 서류: .*?(?:신청서|지원서|원서|계획서|
 PLACE_LINE = re.compile(r"^(?:근무)?지역: (.+)$", re.MULTILINE)
 SCHOOL_NAME = re.compile(r"^훈련기관: (.+)$", re.MULTILINE)
 DISTRICT = ("구", "시", "군")
-AND = r"(?:\s*[,·]\s*|이?랑\s*|하고\s*|[와과]\s*|\s*및\s*|이?나\s*)"
-# 지역 바로 뒤에 붙은 말만 본다: "강남구 요리 과정 말고 제빵 과정"은 강남구를 빼 달라는 말이 아니다
-BUT_NOT = r"(?:에서|에|이|가|을|를|은|는|쪽|지역|근처|\s)*(?:(?:있는|하는|열리는)\s*(?:것|거|곳|데)[은는을를]?\s*)?(?:말고|빼[고줘주]|뺀|제외|외에|외의|외\s|아닌|아니고)"
 MIN_NAME = 4   # 이보다 짧은 제목("브런치")은 답의 다른 말에 우연히 들어 있을 수 있다
 MAX_PAST_POLICIES = 1   # 0으로 막지 않는 이유: 올해 공고가 아직 없으면 지난 공고가 유일한 단서일 수 있다
 
@@ -167,19 +169,27 @@ def places(doc: Document) -> set[str]:
     return set(re.split(r"[,\s]+", found[1])) if found else set()
 
 
-def left_out(query: str, known: set[str]) -> set[str]:
-    """"강남 말고", "서울이랑 경기 빼고"처럼 빼 달라고 한 지역. 공고에 적힌 이름("강남구")으로 돌려준다"""
-    short = {name[:-1] for name in known if len(name) > 2 and name.endswith(DISTRICT)}
-    name = rf"(?:{'|'.join(sorted(known | short, key=len, reverse=True))})(?:특별시|광역시|시|도)?"
-    found = re.finditer(rf"(?<![가-힣])({name}(?:{AND}{name})*){BUT_NOT}", query)
-    words = {word for m in found for word in re.split(AND, m[1])}
-    return {k for k in known for w in words if w == k or w.removesuffix("특별시").removesuffix("광역시").rstrip("시도") == k or k.endswith(DISTRICT) and w == k[:-1]}
+def match_places(names: list[str], known: set[str]) -> set[str]:
+    """LLM이 말한 지역("강남", "서울시")을 공고에 적힌 이름("강남구", "서울")으로 바꾼다. 공고에 없는 이름은 버린다"""
+    found = set()
+    for word in (part for name in names for part in name.split()):
+        short = word.removesuffix("특별시").removesuffix("광역시").removesuffix("특별자치시").removesuffix("특별자치도")
+        # "광주"가 경기 광주시까지 뜻하지 않게, 똑같은 이름이 있으면 그것만 쓴다
+        same = {word, short, short.rstrip("시도")} & known
+        found |= same or {k for k in known if k.endswith(DISTRICT) and k[:-1] == word}
+    return found
 
 
 def only_in(doc: Document, out: set[str]) -> bool:
     """빼 달라고 한 지역에서만 하는가. "서울, 부산"처럼 다른 곳도 있으면 남긴다"""
     found = PLACE_LINE.search(doc.text)
     return bool(out and found) and all(out & set(part.split()) for part in found[1].split(", "))
+
+
+def is_for(doc: Document, sidos: set[str]) -> bool:
+    """말한 시·도 사람이 신청할 수 있는 정책인가. 구까지는 가리지 않는다: "강남구"만 말하면 "서울"이라고 적힌 정책이 빠진다"""
+    found = PLACE_LINE.search(doc.text) if sidos and doc.source is Source.POLICY else None
+    return found is None or bool(EVERYWHERE.search(found[1])) or any(sido in found[1] for sido in sidos)
 
 
 def is_told(doc: Document, title: str, told: str) -> bool:
@@ -287,7 +297,7 @@ class SearchIndex:
         ids = dict.fromkeys(i if newer[i] is None else newer[i] for i in sorted(found, key=found.get))
         return [self.hit(self.docs[i], today, False) for i in ids][:TOP_K]
 
-    def search(self, query: str, groups: list[SourceGroup], today: date, keywords: str = "", told: str = "") -> list[SearchHit]:
+    def search(self, query: str, groups: list[SourceGroup], today: date, keywords: str, told: str, regions: list[str], regions_out: list[str]) -> list[SearchHit]:
         keyword = self.bm25.scores(query)
         # 일상말("월급을 안 줘요")은 공고의 말("임금체불")과 글자도 뜻도 멀다. 바꾼 말로도 찾아 두 순위를 합친다.
         # 바꾼 말만으로 찾으면 "강동구"나 "저녁" 같은 조건이 빠져 다른 곳의 공고가 앞에 오므로 질문을 함께 넣는다
@@ -300,7 +310,7 @@ class SearchIndex:
         hidden = self.courses.keys() - still_open - set(sorted(named, key=lambda i: -keyword[i])[:1])
         visible = np.ones(len(self.docs), dtype=bool)
         visible[list(hidden)] = False
-        out = left_out(query, self.known)
+        out = match_places(regions_out, self.known)
         visible[[i for i, d in enumerate(self.docs) if only_in(d, out)]] = False
         if told:   # "더 보기"에서 앞에 말한 것까지 다시 찾으면 자리를 차지해 몇 번 못 넘기고 끝난다
             told = NOT_LETTER.sub("", told.lower())
@@ -310,7 +320,8 @@ class SearchIndex:
         over = np.array([not compare and is_over(d, today) for d in self.docs])
 
         # "강동구에는 없어요?"처럼 곳을 말했으면 그곳의 공고가 먼저다. 글이 비슷한 순서로만 뽑으면 다른 구의 과정이 자리를 다 차지한다
-        near = [sum(place in query for place in found - out) for found in self.places]
+        wanted = match_places(regions, self.known) - out
+        near = [len(found & wanted) for found in self.places]
 
         def rank(sources: list[Source]) -> list[int]:
             def ranked(allowed: np.ndarray) -> list[int]:
@@ -321,7 +332,8 @@ class SearchIndex:
             # 행사는 열에 아홉이 끝난 것이라 그대로 두면 끝난 것만 뽑혀 "없다"고 답한다.
             # 가장 비슷한 하나는 남긴다: 그 공고를 콕 집어 물었을 때 "없다"가 아니라 "끝났다"고 답하게 한다
             hide = over.copy()
-            hide[ranked(allowed)[:1]] = False
+            # 곳을 말했으면 그곳의 것을 남긴다: "서울은 없어?"에 충북의 끝난 공고를 남기면 서울은 없었던 것처럼 답한다
+            hide[sorted(ranked(allowed), key=lambda i: -near[i])[:1]] = False
             return sorted(ranked(allowed & ~hide), key=lambda i: -near[i])
 
         newer = {i: j for i in self.editions if (j := newer_edition(i, self.docs, self.editions, today)) is not None}
@@ -329,27 +341,28 @@ class SearchIndex:
         def choose_edition(ranking: list[int]) -> list[int]:
             if compare:
                 # 비교하려면 두 해가 다 있어야 한다. 관련 없는 정책의 지난 공고까지 자리를 차지하지 않게 맨 위만 짝을 붙인다
-                paired = [[i, *self.editions.get(i, [])] for i in ranking[:MIN_SEATS]]
+                paired = [[i, *self.editions.get(i, [])] for i in ranking[:MAX_PAIRED]]
                 return list(dict.fromkeys([i for pair in paired for i in pair] + ranking))
             return list(dict.fromkeys(newer.get(i, i) for i in ranking))
 
         by_group = [choose_edition(rank(GROUP_SOURCES[g])) for g in groups]
         past = set() if compare else {i for i, d in enumerate(self.docs) if is_past_policy(d, today)}
-        size = TOP_K_SHORT if groups and SHORT_GROUPS.issuperset(groups) else TOP_K
+        # 정책과 함께 찾을 때도 늘린다. 보장 자리만큼 정책이 밀려나지 않게 한다
+        size = TOP_K_SHORT if SHORT_GROUPS.intersection(groups) else TOP_K
         overall = choose_edition(rank([s for g in groups for s in GROUP_SOURCES[g]] or list(Source)))
         found = [self.hit(self.docs[i], today, i in newer) for i in fill_seats(overall, by_group, past, size)]
         # 오늘 시작하는 과정은 아직 모집할 수도 있어 빼지 않되, 바로 듣기 어려워 뒤로 보낸다. 이름으로 물어 남긴 이미 시작한 과정도 뒤에 둔다
         return sorted(found, key=lambda h: bool(h.rounds) and all(r.start <= today for r in h.rounds))
 
-    def list_open(self, query: str, groups: list[SourceGroup], today: date) -> list[SearchHit]:
+    def list_open(self, query: str, groups: list[SourceGroup], today: date, regions: list[str], regions_out: list[str]) -> list[SearchHit]:
         """지금 신청할 수 있는 공고를 종류마다 고르게. 질문과 비슷한 것이 앞에 온다"""
         keyword = self.bm25.scores(query)
         meaning = self.vectors @ self.model.encode(query, normalize_embeddings=True)
         groups = groups or list(SourceGroup)
         found: list[list[SearchHit]] = []
-        out = left_out(query, self.known)
+        out, sidos = match_places(regions_out, self.known), match_places(regions, self.known) & set(Sido)
         for group in groups:
-            ids = [i for i, d in enumerate(self.docs) if d.source in GROUP_SOURCES[group] and is_open(d, today) and not only_in(d, out)
+            ids = [i for i, d in enumerate(self.docs) if d.source in GROUP_SOURCES[group] and is_open(d, today) and not only_in(d, out) and is_for(d, sidos)
                    and newer_edition(i, self.docs, self.editions, today) is None]
             ranked = merge([sorted(ids, key=lambda i: -scores[i]) for scores in (keyword, meaning)])[:OPEN_POOL // len(groups)]
             found.append([self.hit(self.docs[i], today, False).model_copy(update={"open_total": len(ids)}) for i in ranked])
@@ -370,19 +383,26 @@ class SearchIndex:
         )
 
 
+# 동시에 온 요청이 임베딩 모델을 두 번 불러오거나, 한 모델을 같이 쓰다 오류가 나지 않게 검색은 한 번에 하나씩
+_lock = threading.Lock()
+
+
 @lru_cache(maxsize=1)   # 모델과 문서는 실행할 때 한 번만 불러온다
 def _index() -> SearchIndex:
     return SearchIndex()
 
 
-def search(query: str, groups: list[SourceGroup], today: date, wide: bool = False, keywords: str = "", told: str = "") -> list[SearchHit]:
+def search(query: str, groups: list[SourceGroup], today: date, wide: bool = False, keywords: str = "", told: str = "",
+           regions: list[str] = [], regions_out: list[str] = []) -> list[SearchHit]:
     """told는 앞 답에서 말한 글. 여기에 이름이 나온 공고는 빼고 찾는다. groups가 비어 있으면 전체에서 찾는다. wide면 접수 중인 공고를 많이 돌려주고, 자격을 견준 뒤 shortlist가 줄인다"""
-    index = _index()
-    return index.list_open(query, groups, today) if wide else index.search(query, groups, today, keywords, told)
+    with _lock:
+        index = _index()
+        return index.list_open(query, groups, today, regions, regions_out) if wide else index.search(query, groups, today, keywords, told, regions, regions_out)
 
 
 def documents() -> list[Document]:
-    return _index().docs
+    with _lock:
+        return _index().docs
 
 
 def mentioned(question: str, history: list[Message], today: date) -> list[SearchHit]:
@@ -390,4 +410,5 @@ def mentioned(question: str, history: list[Message], today: date) -> list[Search
     비어 있으면(답이 이름을 줄여 말했을 때) 평소처럼 search로 찾는다"""
     if not refers_back(question, history) or asks_past(question, today):
         return []
-    return _index().mentioned(history[-1].content, today)
+    with _lock:
+        return _index().mentioned(history[-1].content, today)

@@ -23,11 +23,18 @@ class SourceGroup(StrEnum):
     HOUSING = "주택"
 
 
-class ChoiceResult(StrEnum):
-    """출처 고르기의 결과. 고른 출처가 없을 때 검색을 건너뛸지(없음) 전체에서 찾을지(읽지 못함)를 가른다"""
-    CHOSEN = "고름"
-    NONE = "없음"   # LLM에 보여 주고 되받는 말
-    UNREADABLE = "읽지 못함"
+class Intent(StrEnum):
+    """질문의 의도. 값은 LLM에 보여 주고 되받는 이름"""
+    FIND = "찾기"
+    LIST = "목록"   # 찾는 내용 없이 종류 전체를 훑어 달라는 질문
+    TALK = "대화"   # 혜택과 무관한 말. 검색을 건너뛴다
+
+
+class NextAction(StrEnum):
+    """검색 결과를 본 뒤 할 일. 값은 LLM에 보여 주고 되받는 이름"""
+    ANSWER = "답하기"
+    RETRY = "다시 찾기"
+    ASK = "되묻기"
 
 
 class Role(StrEnum):
@@ -214,19 +221,52 @@ class EvalCase(RagInput):
     id: str
 
 
-class SearchQuery(BaseModel):
-    text: str
-    input_tokens: int = 0
-    output_tokens: int = 0
+class ProfileField(StrEnum):
+    """말 한마디로 바뀔 수 있는 프로필 칸. 값은 Profile의 칸 이름과 같다"""
+    REGION_SIDO = "regionSido"
+    REGION_GU = "regionGu"
+    MARITAL = "maritalStatus"
+    SCHOOL = "schoolStatus"
+    JOB = "jobStatus"
+    WORKED = "hasWorkHistory"
+    CAREER = "careerMonths"
+    INCOME = "annualIncome"
+    MILITARY = "militaryStatus"
 
 
-class SourceChoice(BaseModel):
+class ProfileChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    field: ProfileField
+    value: str
+
+
+class Understanding(BaseModel):
+    """질의 이해 결과. LLM이 이 모양의 JSON으로 답한다"""
+
+    # OpenAI의 JSON 모양 맞추기는 모르는 칸을 막고 모든 칸을 꼭 채우게 해야 켜진다. 그래서 기본값도 두지 않는다
+    model_config = ConfigDict(extra="forbid")
+
+    intent: Intent
+    query: str   # 앞 대화 없이도 뜻이 통하는 검색할 글
+    groups: list[SourceGroup]   # 비어 있으면 전체에서 찾는다
+    keywords: list[str]   # 질문의 일상말을 공고에서 쓰는 말로 바꾼 것
+    regions: list[str]
+    regions_out: list[str]
+    age: int | None
+    profile_changes: list[ProfileChange]   # 뽑기만 하고 저장하지 않는다. 저장은 사용자가 버튼으로 확인한 뒤에만 한다
+
+
+class NextStep(BaseModel):
+    """검색 결과를 보고 고른 다음 행동. LLM이 이 모양의 JSON으로 답한다"""
+    model_config = ConfigDict(extra="forbid")
+
+    action: NextAction
+    query: str   # 다시 찾기에서만. 조건을 푼 검색할 글
     groups: list[SourceGroup]
-    result: ChoiceResult
-    wide: bool   # 찾는 내용 없이 종류 전체를 훑어 달라는 질문
-    keywords: str = ""   # 질문의 일상말을 공고에서 쓰는 말로 바꾼 것
-    input_tokens: int
-    output_tokens: int
+    keywords: list[str]
+    regions: list[str]
+    ask: str   # 되묻기에서만. 사용자에게 보여 줄 한 문장
 
 
 class Round(BaseModel):
@@ -270,7 +310,18 @@ class SearchHit(BaseModel):
     open_total: int | None = None   # 넓은 목록 질문에서 찾았으면, 같은 종류에서 지금 신청할 수 있는 공고 수
     has_forms: bool = False   # 지금 신청할 수 있고 제출할 서류 이름이 적힌 정책
     open: bool = False   # 지금 신청하거나 볼 수 있다
+    widened: bool = False   # 맞는 공고가 없어 조건을 풀어 다시 찾은 것
     past_year: int | None = None   # 신청이 작년이나 그 전에 끝났고 새 공고가 없는 정책이면 끝난 해
+
+
+class Found(BaseModel):
+    """찾기 단계의 결과. ask가 있으면 답 대신 그 말로 되묻는다"""
+    hits: list[SearchHit]
+    ask: str | None = None
+    understanding: Understanding | None = None   # 앞 답의 공고를 가리킨 질문이면 새로 찾지 않아 비어 있다
+    next_step: NextStep | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
 
 
 class ConditionResult(StrEnum):
@@ -317,9 +368,9 @@ class Answer(BaseModel):
 class RunRecord(BaseModel):
     """평가 결과 한 줄"""
     id: str
-    query: str | None = None   # 다시 쓴 글은 실행마다 달라질 수 있어, 남겨야 검색 결과가 바뀐 이유를 찾을 수 있다
-    sources: list[SourceGroup] = []   # 틀렸을 때 출처 선택 탓인지 검색 탓인지 가린다
-    source_choice: ChoiceResult | None = None   # sources가 빈 이유: 없음이면 검색을 건너뛴 것, 읽지 못함이면 전체에서 찾은 것
+    # 둘 다 실행마다 달라질 수 있어, 남겨야 틀린 이유가 질의 이해 탓인지 검색 탓인지 가린다
+    understanding: Understanding | None = None
+    next_step: NextStep | None = None
     retrieved: list[str] = []
     cited: list[str] = []
     answer: str | None = None

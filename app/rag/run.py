@@ -10,12 +10,11 @@ import time
 from datetime import date, datetime
 
 from .. import config
-from .answer import answer, told_before
-from .route import choose_sources
-from .schemas import ChoiceResult, EvalCase, Profile, RunRecord
-from .search import mentioned, search
+from .answer import answer
+from .find import find
+from .schemas import EvalCase, Profile, RunRecord
+from .search import search
 from .shortlist import shortlist
-from .understand import understand
 
 RAG_DATA = config.DATA / "rag"
 EVAL_PATH = RAG_DATA / "eval_inputs.jsonl"
@@ -28,16 +27,14 @@ def run_case(case: EvalCase) -> RunRecord:
     print(f"\n===== {case.id}: {case.question}")
     start = time.perf_counter()
     try:
-        query = understand(case.question, case.history)
-        record.query = query.text
-        record.input_tokens, record.output_tokens = query.input_tokens, query.output_tokens
-        choice = choose_sources(query.text)
-        record.sources, record.source_choice = choice.groups, choice.result
-        record.input_tokens += choice.input_tokens
-        record.output_tokens += choice.output_tokens
-        print(f"검색한 글: {query.text}\n고른 출처: {', '.join(choice.groups) or choice.result}\n검색된 문서:")
-        # 혜택과 무관한 말에 억지로 찾은 문서를 붙이면 비용만 들고 답에 섞일 수 있다
-        hits = mentioned(case.question, case.history, case.today) or ([] if choice.result is ChoiceResult.NONE else search(query.text, choice.groups, case.today, choice.wide, choice.keywords, told_before(case)))
+        found = find(case)
+        record.understanding, record.next_step = found.understanding, found.next_step
+        record.input_tokens, record.output_tokens = found.input_tokens, found.output_tokens
+        print(f"질의 이해: {found.understanding}\n다음 행동: {found.next_step}\n검색된 문서:")
+        if found.ask:
+            record.answer = found.ask
+            return record
+        hits = found.hits
         chosen = shortlist(case, hits, verdicts=[])
         hits = chosen.hits
         record.retrieved = [h.doc_id for h in hits]
@@ -56,7 +53,8 @@ def run_case(case: EvalCase) -> RunRecord:
         # 종류를 가리지 않는 이유: 한 문항이 어떤 이유로 실패해도 나머지는 계속하고, 이유는 기록에 남긴다
         record.error = f"{type(e).__name__}: {e}"
         print(f"실패: {record.error}", file=sys.stderr)
-    record.latency_ms = round((time.perf_counter() - start) * 1000)
+    finally:
+        record.latency_ms = round((time.perf_counter() - start) * 1000)
     return record
 
 

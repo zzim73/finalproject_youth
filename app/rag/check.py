@@ -6,17 +6,19 @@ import numpy as np
 
 from . import search
 from . import answer as answer_module
-from .answer import GUEST, UNVERIFIED, MORE_QUESTION, PERSONAL_MARK, age_on, answer, cited_hits, same_region_left, same_topic_left, soften_count, describe_hit, describe_profile, has_more, needs_review, next_question, only_bundled, won
+from . import find as find_module
+from . import understand as understand_module
+from .answer import GUEST, UNVERIFIED, MORE_QUESTION, PERSONAL_MARK, age_on, answer, cited_hits, same_region_left, same_topic_left, new_picks_left, soften_count, describe_hit, describe_profile, has_more, needs_review, next_question, only_bundled, won
 from .editions import asks_past, group_editions, newer_edition
-from .route import choice_result, is_wide, parse_groups, parse_keywords
 from .conditions import used_conditions
 from .schemas import (
-    Answer, ChoiceResult, Condition, ConditionCheck, ConditionResult, DocMeta, Document, Eligibility, Household, JobStatus, LlmReply, Message, PolicyMeta, Profile, RagInput, Round, SearchHit, Sido, Source, SourceGroup, Verdict,
+    Answer, Condition, ConditionCheck, ConditionResult, DocMeta, Document, Eligibility, Found, Household, Intent, JobStatus, LlmReply, Message, NextAction, NextStep, PolicyMeta, Profile,
+    ProfileChange, RagInput, Round, SearchHit, Sido, Source, SourceGroup, Understanding, Verdict,
 )
 from .shortlist import distance, shortlist
 from .understand import refers_back
 from .verify import Basis, Problem, verify
-from .search import FORMS, Bm25, course_name, fill_seats, grams, is_common, is_named, is_over, is_told, left_out, only_in, is_past_policy, load_vectors, merge, notice_url, open_rounds, top
+from .search import FORMS, TOP_K, TOP_K_SHORT, Bm25, course_name, fill_seats, grams, is_common, is_named, is_over, is_told, is_for, match_places, only_in, is_past_policy, load_vectors, merge, notice_url, open_rounds, top
 
 
 class FakeDb:
@@ -65,7 +67,7 @@ def main() -> None:
     assert fill_seats(crowd, [crowd], set(), 10) == crowd[:10]
     assert fill_seats(crowd, [crowd], set(), 15) == crowd[:15]
     # 전체 순위에 없는 출처도 3자리는 받고, 전체 10자리는 넘지 않는다
-    assert fill_seats(crowd, [crowd, [90, 91, 92, 93]], set(), 10) == [0, 1, 2, 3, 4, 5, 6, 90, 91, 92]
+    assert fill_seats(crowd, [crowd, [90, 91, 92, 93]], set(), 10) == [0, 1, 2, 3, 4, 5, 90, 91, 92, 93]
     # 지난 정책은 가장 높은 하나만 남고, 빈자리와 보장 자리는 다음 순위가 채운다
     assert fill_seats(crowd, [crowd], {1, 2, 5}, 10) == [0, 1, 3, 4, 6, 7, 8, 9, 10, 11]
     assert fill_seats(crowd, [crowd, [90, 91, 92, 93]], {0, 1, 2, 90}, 10) == [0, 3, 4, 5, 6, 7, 8, 91, 92, 93]
@@ -154,18 +156,39 @@ def main() -> None:
     assert not any(refers_back(q, past_talk) for q in ("아이 둘 있는데 받을 수 있어?", "많이 중요한 서류가 뭐야?", "이 공고들 말고 없어?", "더 보기"))
     assert not refers_back("이 공고들 비교해 줘", [])
 
-    assert parse_groups("정책, 채용,정책") == [SourceGroup.POLICY, SourceGroup.RECRUIT]
-    assert parse_groups("없음") == []
-    assert len(parse_groups("정책,채용,훈련,주택")) == 3
+    # 질의 이해부터 다음 행동까지: 다시 찾기와 되묻기는 코드가 한 번으로 막는다
+    def run_find(question: str, step: NextStep | None, history: list[Message] = [], intent: Intent = Intent.FIND, regions: list[str] = ["강동구"]) -> tuple[Found, list[str]]:
+        read = Understanding(intent=intent, query="다시 쓴 글", groups=[SourceGroup.TRAINING] * 2, keywords=["요리"], regions=regions, regions_out=["수원시"], age=None,
+                             profile_changes=[ProfileChange(field="jobStatus", value="퇴사함"), ProfileChange(field="jobStatus", value="미취업자")])
+        replies = [read, *([step] if step else [])]
+        searched: list[str] = []
 
-    assert choice_result("정책, 채용") is ChoiceResult.CHOSEN
-    two_lines = "정책\n검색어: 임대주택, 주택, 목록"
-    assert parse_groups(two_lines) == [SourceGroup.POLICY] and not is_wide(two_lines)   # 검색어에 든 자료 이름은 고른 것이 아니다
-    assert parse_keywords(two_lines) == "임대주택, 주택, 목록" and parse_keywords("채용, 목록") == ""
-    assert choice_result("없음\n검색어: ") is ChoiceResult.NONE
-    assert parse_groups("채용 목록") == [SourceGroup.RECRUIT] and is_wide("채용 목록")   # 쉼표를 빼고 쓴 것
-    assert choice_result("없음.") is ChoiceResult.NONE
-    assert choice_result("") is choice_result("관련 자료를 고를 수 없음") is ChoiceResult.UNREADABLE
+        def fake_llm(*_: object) -> LlmReply:
+            return LlmReply(text=replies.pop(0).model_dump_json(), input_tokens=1, output_tokens=1)
+
+        def fake_search(query: str, groups: list[SourceGroup], _: date, wide: bool, keywords: str, told: str, regions: list[str], out: list[str]) -> list[SearchHit]:
+            searched.append(f"{query}|{len(groups)}|{wide}|{','.join(regions)}|{','.join(out)}")
+            return [SearchHit(doc_id=f"{len(searched)}-{n}", source=Source.TRAINING, item_ids=["i"], title="", url=None, text="", rounds=[]) for n in range(20)]
+
+        with patch.object(understand_module, "chat", fake_llm), patch.object(find_module, "chat", fake_llm), patch.object(find_module, "search", fake_search), patch.object(find_module, "mentioned", lambda *_: []):
+            return find_module.find(RagInput(question=question, history=history, today=date(2026, 12, 31))), searched
+
+    def step(action: NextAction, ask: str = "") -> NextStep:
+        return NextStep(action=action, query="넓힌 글", groups=[], keywords=[], regions=["서울"], ask=ask)
+
+    found, searched = run_find("요리 배울래", step(NextAction.ANSWER))
+    assert searched == ["요리 배울래|1|False|강동구|수원시"] and found.input_tokens == 2   # 앞 대화가 없으면 질문 그대로, 같은 자료는 한 번만
+    assert [c.value for c in found.understanding.profile_changes] == ["미취업자"]   # 프로필에 없는 값은 버린다
+    found, searched = run_find("요리 배울래", step(NextAction.RETRY))
+    assert searched[1:] == ["넓힌 글|1|False|서울|수원시"] and len(found.hits) == TOP_K_SHORT   # 한 번만 더 찾고, 빼 달라는 지역은 그대로다
+    assert found.hits[0].doc_id == "2-0" and found.hits[-1].doc_id == "1-4" and [h.widened for h in found.hits] == [True] * TOP_K + [False] * 5
+    assert run_find("신청 어디서 해?", step(NextAction.ASK, "어떤 혜택을 찾으세요?"))[0].ask
+    assert run_find("신청 어디서 해?", step(NextAction.ASK, "나이가 어떻게 되세요?"))[0].ask is None   # 개인정보는 묻지 않는다
+    asked_before = [Message(role="user", content="신청 어디서 해?"), Message(role="assistant", content="어떤 혜택을 찾으세요? 예를 들면 월세나 취업이 있어요.")]
+    assert run_find("몰라", step(NextAction.ASK, "월세인가요, 취업인가요?"), asked_before)[0].ask is None   # 되묻기는 잇달아 하지 않는다
+    assert run_find("안녕", None, intent=Intent.TALK)[1] == [] and "|False|" in run_find("강동구 과정 다 보여줘", step(NextAction.ANSWER), intent=Intent.LIST)[1][0]   # 곳을 말한 목록은 그곳부터 찾는다
+    assert "|True|" in run_find("과정 다 보여줘", None, intent=Intent.LIST, regions=[])[1][0]
+    assert len(run_find("더 보기", None, [Message(role="user", content="요리"), Message(role="assistant", content="제과 과정")])[1]) == 1
 
     assert [won(n) for n in (0, 35_000_000, 123_456_789, 100_000_000)] == ["0원", "3,500만원", "1억 2,345만 6,789원", "1억원"]
     birthday = date(2000, 12, 23)
@@ -212,10 +235,16 @@ def main() -> None:
     assert not same_region_left("서울 중구 전시", shows[:3], shows) and not same_region_left("중구 전시 언제까지야?", shows[:1], shows)
     assert not same_region_left("전시 보고 싶어", shows[:2], shows)
     assert same_topic_left("무료전시 있어?", shows[:3], shows) and not same_topic_left("무료전시 있어?", shows, shows) and not same_topic_left("무료전시 언제까지야?", shows[:1], shows)
-    known = {"서울", "경기", "강남구", "송파구", "중구", "하남시"}
-    for asked, out in [("강남 말고 다른 데는?", {"강남구"}), ("송파구 빼고 전시 보여줘", {"송파구"}), ("서울이 아닌 곳", {"서울"}), ("서울시랑 경기도 제외하고", {"서울", "경기"}),
-                       ("서울 강남구에서 하는 거 말고", {"강남구"}), ("하남시 말고", {"하남시"}), ("강남구 요리 과정 말고 제빵 과정", set()), ("중구에서 하는 것만", set()), ("꼭 서울이 아니어도 돼", set())]:
-        assert left_out(asked, known) == out, (asked, left_out(asked, known))
+    # 새로 추천한 것이 셋이거나 둘을 하나씩 소개했으면 남은 것을 알리고, 앞에서 말한 공고를 다시 물었거나 근거로 둘만 들었으면 알리지 않는다
+    assert new_picks_left("", shows[:3], shows, []) and not new_picks_left("", shows, shows, [])
+    assert new_picks_left("- **무료전시 0**: 가\n- 무료전시 1: 나", shows[:2], shows, []) and not new_picks_left("무료전시 0과 무료전시 1이 있어요.", shows[:2], shows, [])
+    assert not new_picks_left("", shows[:3], shows, [Message(role="assistant", content="무료전시 0, 무료전시 1, 무료전시 2")])
+    for region, expected in [("전국", True), ("서울, 부산", True), ("서울 양천구", False), ("서울, 그 밖의 지역 8곳", True)]:
+        assert is_for(doc(f"정책명: 가\n지역: {region}", "p").model_copy(update={"source": Source.POLICY}), {"부산"}) is expected
+    known = {"서울", "경기", "강남구", "송파구", "중구", "하남시", "광주", "광주시"}
+    for names, places in [(["강남"], {"강남구"}), (["서울시", "경기도"], {"서울", "경기"}), (["서울 강남구"], {"서울", "강남구"}), (["하남시"], {"하남시"}), (["하남"], {"하남시"}),
+                          (["서울특별시"], {"서울"}), (["광주"], {"광주"}), (["없는곳"], set()), ([], set())]:
+        assert match_places(names, known) == places, (names, match_places(names, known))
     assert only_in(doc("행사명: 전시\n지역: 서울 강남구", "p"), {"강남구"}) and not only_in(doc("채용: 가\n근무지역: 서울, 부산", "p"), {"서울"}) and not only_in(doc("행사명: 전시\n지역: 서울 강남구", "p"), set())
     course = doc("훈련과정: 제과 과정\n훈련기관: 가나학원", "t")
     assert is_told(course, "제과 과정", "제과과정가나학원에서") and not is_told(course, "제과 과정", "제과과정다라학원에서")   # 이름이 같은 다른 학원의 과정은 남긴다

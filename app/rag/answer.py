@@ -25,6 +25,8 @@ MORE_QUESTION = "더 보기"   # 화면(frontend/ai/chat.js)의 버튼이 보내
 FOLLOW_LINE = re.compile(r"^.*\[이어서\](.*)$", re.MULTILINE)   # LLM이 적은 추가 질문. 코드가 떼어 내고 화면이 버튼으로 보여 준다
 MAX_FOLLOW = 45   # 버튼에 들어갈 길이
 SOURCES_LINE = re.compile(r"^\[출처\] .*$", re.MULTILINE)   # 화면이 앞 답에 붙여 보내는 공고 이름
+FEW = 3   # 새로 말한 공고가 이만큼이면 골라서 추천한 것으로 본다. 둘까지는 물은 것에 답하며 근거로 든 공고일 때가 많다
+PAIR = 2   # 근거로 든 것이 아니라 "- 이름: 내용"으로 하나씩 소개했으면 둘이어도 추천이다
 MANY = 4   # 지시문의 "넷까지"와 같은 수. 이보다 적게 말했으면 맞는 것을 다 말한 것이다
 COUNT = r"(?:\d+|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s?(?:건|곳|개|가지)"
 COUNT_IS = re.compile(rf"(?:모두 |총 )?({COUNT})(?:예요|이에요)")
@@ -268,6 +270,16 @@ BACK = """
 - 비교해 달라고 했는데 앞 답의 공고가 하나뿐이면, 견줄 공고가 하나뿐이라고 말하고 그 공고의 조건을 알려 준다."""
 
 
+# 맞는 공고가 없어 조건을 풀어 다시 찾았을 때만 붙인다. 알려 주지 않으면 "없다"고만 답하거나, 물은 조건에 맞는 것처럼 소개한다
+WIDENED = """
+
+[조건을 풀어 다시 찾은 공고]
+물은 조건에 맞는 공고가 없어 보여, 지역이나 말을 넓혀 한 번 더 찾은 문서가 섞여 있다. 문서마다 질문의 조건과 다시 견줘 본다.
+- 조건에 모두 맞는 것이 있으면 평소처럼 답한다.
+- 없으면 첫 줄에서 이번에 찾은 공고 중에는 없다고 말한다. 이어서 하려던 일은 같고 지역이나 기간 같은 조건만 다른 공고가 있으면 가까운 것부터 둘까지, 무엇이 다른지 밝혀 소개한다. 넓혀 찾았다는 설명은 하지 않는다.
+- 분야만 비슷하고 하려던 일이 다른 공고(용접을 물었는데 전기)는 말하지 않는다. 마땅한 것이 없으면 없다고만 답한다."""
+
+
 # 종류 전체를 훑어 달라는 질문에만 붙인다
 LIST = """
 
@@ -360,6 +372,16 @@ def same_topic_left(question: str, cited: list[SearchHit], hits: list[SearchHit]
     return len(cited) > 1 and any(h.open and w in h.title for w in words for h in hits if h not in cited)
 
 
+def new_picks_left(text: str, cited: list[SearchHit], hits: list[SearchHit], history: list[Message]) -> bool:
+    """접수 중인 공고를 여럿 새로 추천했는데 같은 종류가 더 남았는가. "정책 뭐 있어?"에 "3가지예요"로 끝내면 그것이 전부로 보인다.
+    앞에서 말한 공고면 "얼마야?"처럼 그 공고들을 물은 것이라 보지 않는다"""
+    told = letters(" ".join(m.content for m in history if m.role is Role.ASSISTANT))
+    kinds = {h.source for h in cited}
+    items = [letters(line) for line in text.splitlines() if line.startswith("- ")]
+    listed = sum(any(letters(h.title) in item for item in items) for h in cited)
+    return (len(cited) >= FEW or listed >= PAIR) and all(h.open and letters(h.title) not in told for h in cited) and any(h.open and h.source in kinds for h in hits if h not in cited)
+
+
 def soften_count(text: str) -> str:
     """더 남았는데 첫 줄에서 "두 곳이에요"라고 하면 전체 개수로 읽힌다. LLM이 센 것은 답에 쓴 수일 뿐이라 소개하는 수로 바꾼다"""
     first, line, rest = text.partition("\n")
@@ -425,7 +447,7 @@ def answer(request: RagInput, hits: list[SearchHit], verdicts: list[Verdict], ch
     prompt = "{}[문서]\n{}\n\n[질문]\n{}".format(given, "\n\n".join(documents) or EMPTY, request.question)
     system = SYSTEM + (REVIEW if needs_review(verdicts) else "") + (EXCEPTION if misses_column(verdicts) else "")
     back = refers_back(request.question, request.history)
-    system += BACK if back else LIST if wide else ""
+    system += BACK if back else LIST if wide else WIDENED if any(h.widened for h in hits) else ""
     system += FOLLOW
     guest = request.profile == Profile()
     system += GUEST if guest else MEMBER
@@ -459,11 +481,14 @@ def answer(request: RagInput, hits: list[SearchHit], verdicts: list[Verdict], ch
     cited = [h for h in mentioned if h not in bundled]
     rest = bundled + cited_hits(" ".join(MORE_LINE.findall(reply.text)), hits)
     more = not back and (has_more(request.question, cited, rest, hits) or wide and bool(cited) and chosen.left > 0
-                         or not is_more(request.question) and (same_region_left(request.question, cited, hits) or same_topic_left(request.question, cited, hits)))
+                         or not is_more(request.question) and (same_region_left(request.question, cited, hits) or same_topic_left(request.question, cited, hits)
+                                                               or new_picks_left(text, cited, hits, request.history)))
     if more and not wide:   # 넓은 목록의 건수는 코드가 센 값을 옮긴 것이라 그대로 둔다
         text = soften_count(text)
+    # 행사는 거의 누구나 갈 수 있어 내 조건을 채워도 답이 달라지지 않는다. LLM이 "볼 만한 전시"를 맞는 혜택 찾기로 읽고 표시할 때가 있다
+    only_events = bool(cited) and all(h.source is Source.CULTURE for h in cited)
     return Answer(
-        text=text + edition_note(cited) + training_note(cited), cited=cited, personal=PERSONAL_MARK in reply.text, judged=wide or JUDGED_MARK in reply.text,
+        text=text + edition_note(cited) + training_note(cited), cited=cited, personal=PERSONAL_MARK in reply.text and not only_events, judged=wide or JUDGED_MARK in reply.text,
         follow=next_question(reply.text, cited, hits, request.history, request.question),
         more=more,
         input_tokens=reply.input_tokens, output_tokens=reply.output_tokens,

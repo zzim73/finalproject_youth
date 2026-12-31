@@ -40,7 +40,7 @@ class ChatDtos {
     record SearchRequest(List<Message> messages) {
     }
 
-    /** Spring → Python의 답변. hits는 검색이 준 것을 그대로 돌려준다. 이름·이메일은 답하는 데 필요 없어서 안 보낸다 */
-    record AnswerRequest(List<Message> messages, ProfileDto profile, Household household, JsonNode hits, List<Eligibility> verdicts) {
+    /** Spring → Python의 답변. hits와 ask는 검색이 준 것을 그대로 돌려준다. 이름·이메일은 답하는 데 필요 없어서 안 보낸다 */
+    record AnswerRequest(List<Message> messages, ProfileDto profile, Household household, JsonNode hits, List<Eligibility> verdicts, JsonNode ask) {
     }
 }

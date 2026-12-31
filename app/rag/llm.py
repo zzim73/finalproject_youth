@@ -1,5 +1,6 @@
 """OpenAI 호출 한 곳. 실패하면 이유를 담아 LlmError를 낸다"""
 import requests
+from pydantic import BaseModel
 
 from .. import config
 from .schemas import LlmReply, Message
@@ -12,7 +13,8 @@ class LlmError(RuntimeError):
     pass
 
 
-def chat(system: str, messages: list[Message]) -> LlmReply:
+def chat(system: str, messages: list[Message], shape: type[BaseModel] | None = None) -> LlmReply:
+    """shape를 주면 그 모양의 JSON으로만 답하게 한다"""
     if not config.OPENAI_API_KEY or not config.OPENAI_MODEL:
         raise LlmError(".env에 OPENAI_API_KEY와 OPENAI_MODEL이 필요해요.")
     try:
@@ -22,6 +24,7 @@ def chat(system: str, messages: list[Message]) -> LlmReply:
             json={
                 "model": config.OPENAI_MODEL,
                 "messages": [{"role": "system", "content": system}] + [m.model_dump() for m in messages],
+                **({"response_format": {"type": "json_schema", "json_schema": {"name": shape.__name__, "strict": True, "schema": shape.model_json_schema()}}} if shape else {}),
             },
             timeout=TIMEOUT_SECONDS,
         )

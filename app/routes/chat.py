@@ -5,7 +5,6 @@ POST /internal/ai/chat/search : 로그인한 사람의 앞 절반(검색). Sprin
 POST /internal/ai/chat/starters : 첫 화면 질문 후보. Spring이 자격과 관심 분야로 고른다
 POST /internal/ai/chat/answer : 뒤 절반(답변). 검색과 답변 사이에 Spring이 찾은 공고의 자격을 판정한다
 """
-import threading
 from datetime import date, datetime
 from enum import StrEnum
 from zoneinfo import ZoneInfo
@@ -14,15 +13,14 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from ..rag.answer import CITATION, answer, told_before
+from ..rag import find as finder
+from ..rag.answer import CITATION, answer
 from ..rag.conditions import used_conditions
 from ..rag.llm import LlmError
-from ..rag.route import choose_sources
-from ..rag.schemas import ChoiceResult, Condition, Household, Message, Profile, RagInput, Role, SearchHit, Source, SourceGroup, Verdict
-from ..rag.search import documents, mentioned, search
+from ..rag.schemas import Condition, Found, Household, Message, Profile, RagInput, Role, SearchHit, Source, Verdict
+from ..rag.search import documents, search
 from ..rag.shortlist import shortlist
 from ..rag.starters import Starter, starters
-from ..rag.understand import understand
 from .threads import only_spring
 
 MAX_MESSAGES = 20
@@ -32,8 +30,6 @@ KOREA = ZoneInfo("Asia/Seoul")   # Spring의 자격 판정과 같은 날짜로 �
 
 router = APIRouter(prefix="/api")
 internal = APIRouter(prefix="/internal/ai/chat", dependencies=[Depends(only_spring)])
-# 동시에 온 요청이 임베딩 모델을 두 번 불러오거나, 한 모델을 같이 쓰다 오류가 나지 않게 검색은 한 번에 하나씩
-_search_lock = threading.Lock()
 
 
 class ChatIn(BaseModel):
@@ -42,6 +38,7 @@ class ChatIn(BaseModel):
 
 class SearchOut(BaseModel):
     hits: list[SearchHit]
+    ask: str | None   # 있으면 공고로 답하지 않고 이 말로 되묻는다
 
 
 class AnswerIn(ChatIn):
@@ -49,6 +46,7 @@ class AnswerIn(ChatIn):
     household: Household | None = None
     hits: list[SearchHit]   # search가 준 것을 Spring이 그대로 돌려준다
     verdicts: list[Verdict]
+    ask: str | None = None   # search가 준 것. 이 칸을 모르는 옛 Spring이면 찾은 공고로 답한다
 
 
 class StartersOut(BaseModel):
@@ -90,14 +88,9 @@ class ChatError(HTTPException):
         self.message = message
 
 
-def locked_search(query: str, groups: list[SourceGroup], today: date, wide: bool = False, keywords: str = "", told: str = "") -> list[SearchHit]:
-    with _search_lock:
-        return search(query, groups, today, wide, keywords, told)
-
-
 def warm_up() -> None:
     """서버를 켤 때 모델과 문서를 불러와 첫 질문이 오래 걸리지 않게 한다"""
-    locked_search(WARM_UP_QUERY, [], date.today())
+    search(WARM_UP_QUERY, [], date.today())
 
 
 def to_history(message: Message) -> Message:
@@ -116,20 +109,18 @@ def to_input(body: ChatIn, profile: Profile) -> RagInput:
     )
 
 
-def find(request: RagInput) -> list[SearchHit]:
+def find(request: RagInput) -> Found:
     try:
-        with _search_lock:
-            named = mentioned(request.question, request.history, request.today)
-        if named:
-            return named
-        query = understand(request.question, request.history)
-        choice = choose_sources(query.text)
-        # run.py와 같은 규칙: 혜택과 무관한 말에는 문서를 붙이지 않는다
-        return [] if choice.result is ChoiceResult.NONE else locked_search(query.text, choice.groups, request.today, choice.wide, choice.keywords, told_before(request))
+        return finder.find(request)
     except LlmError as e:
         raise ChatError(502, "AI_FAILED", str(e)) from e
     except (OSError, RuntimeError) as e:
         raise ChatError(500, "AI_FAILED", f"공고 검색을 준비하지 못했어요: {e}") from e
+
+
+def asked(ask: str) -> ChatOut:
+    """무엇을 찾는지 되묻는 답. 아직 안내한 공고가 없어 출처와 버튼은 비운다"""
+    return ChatOut(reply=ask, sources=[], personal=False, follow=None, more=False)
 
 
 def reply(request: RagInput, hits: list[SearchHit], verdicts: list[Verdict], changeable: bool = False) -> ChatOut:
@@ -154,21 +145,22 @@ def chat(body: ChatIn) -> ChatOut | JSONResponse:
     try:
         request = to_input(body, Profile())
         # 누구인지 몰라서 자격 판정 없이 답한다
-        return reply(request, find(request), verdicts=[])
+        found = find(request)
+        return asked(found.ask) if found.ask else reply(request, found.hits, verdicts=[])
     except ChatError as e:
         return JSONResponse({"error": e.message}, status_code=e.status_code)
 
 
 @internal.post("/search")
 def search_for_spring(body: ChatIn) -> SearchOut:
-    return SearchOut(hits=find(to_input(body, Profile())))
+    found = find(to_input(body, Profile()))
+    return SearchOut(hits=found.hits, ask=found.ask)
 
 
 @internal.post("/starters")
 def starters_for_spring() -> StartersOut:
     try:
-        with _search_lock:
-            docs = documents()
+        docs = documents()
     except (OSError, RuntimeError) as e:
         raise ChatError(500, "AI_FAILED", f"공고 검색을 준비하지 못했어요: {e}") from e
     return StartersOut(starters=starters(docs, datetime.now(KOREA).date()))
@@ -176,6 +168,8 @@ def starters_for_spring() -> StartersOut:
 
 @internal.post("/answer")
 def answer_for_spring(body: AnswerIn) -> ChatOut:
+    if body.ask:
+        return asked(body.ask)
     request = to_input(body, body.profile).model_copy(update={"household": body.household or Household()})
     # household 칸을 안 보내는 옛 Spring은 바꾼 조건도 받지 못한다. 그때는 버튼이 나오지 않게 조건을 비워 둔다
     return reply(request, body.hits, body.verdicts, changeable="household" in body.model_fields_set)
