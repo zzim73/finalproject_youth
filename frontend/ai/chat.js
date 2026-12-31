@@ -418,6 +418,51 @@ function newChat() { current = null; $('log').replaceChildren(); renderHistory()
 let waiting = null;   // 답을 기다리는 대화 id
 const showWaiting = () => addReply('<p class="finding" role="status">관련 공고를 찾고 있어요…</p><div class="wait" style="width:85%"></div><div class="wait" style="width:67%"></div><div class="wait" style="width:48%"></div>');
 
+// 동의는 사람마다 이 브라우저에만 남는다. 동의서 내용을 바꾸면 버전을 올려 다시 받는다
+// shortcut: 다른 기기에서는 다시 묻고 서버에 동의 기록이 없음, 실제로 공개하기 전에 DB에 남길 것
+const CONSENT = 'youth-ai-consent-v1';
+const consents = () => JSON.parse(localStorage.getItem(CONSENT) || '{}');
+const agreements = ['use', 'abroad', 'sensitive'];
+
+function syncConsent() {
+  const box = $('consentForm').elements;
+  $('agreeAll').checked = agreements.every((name) => box[name].checked);
+  $('consentYes').disabled = !(box.use.checked && box.abroad.checked);
+}
+$('consentForm').addEventListener('change', (e) => {
+  if (e.target === $('agreeAll')) agreements.forEach((name) => { $('consentForm').elements[name].checked = e.target.checked; });
+  syncConsent();
+});
+
+// 답: { profile: 내 정보를 써도 되는지, sensitive: 장애인 여부도 써도 되는지 }. 고르지 않고 닫으면 저장하지 않아 다음에 다시 묻는다
+function askConsent(userId) {
+  const box = $('consent'), fields = $('consentForm').elements, saved = consents()[userId];
+  agreements.forEach((name) => { fields[name].checked = Boolean(name === 'sensitive' ? saved?.sensitive : saved?.profile); });
+  syncConsent();
+  box.returnValue = '';
+  return new Promise((done) => {
+    box.onclose = () => {
+      const agreed = box.returnValue === 'yes', choice = { profile: agreed, sensitive: agreed && fields.sensitive.checked };
+      if (box.returnValue) localStorage.setItem(CONSENT, JSON.stringify({ ...consents(), [userId]: { ...choice, at: new Date().toISOString() } }));
+      else if (saved) return done(saved);
+      $('openConsent').hidden = !consents()[userId];
+      done(choice);
+    };
+    box.querySelectorAll('details').forEach((d) => { d.open = false; });
+    box.showModal();
+    box.querySelector('.terms').scrollTop = 0;
+  });
+}
+async function whoami() {
+  const r = await fetch(SPRING + '/api/me', { credentials: 'include' });
+  if (!r.ok) throw new Error('로그인한 사람을 확인하지 못함: ' + r.status);
+  return (await r.json()).userId;
+}
+$('openConsent').addEventListener('click', async () => {
+  try { await askConsent(await whoami()); }
+  catch (e) { console.warn(e.message); $('openConsent').hidden = true; }   // 로그아웃했으면 바꿀 동의도 없다
+});
+
 const NO_PROFILE = '내 정보를 불러오지 못해 일반 안내로 답했어요.';
 
 // 로그인했는지 먼저 물어본다. 이때 Spring이 준 쿠키(CSRF)가 있어야 다음 POST가 통과한다
@@ -425,24 +470,37 @@ async function ask(messages, changed) {
   let me = null;
   try { me = await fetch(SPRING + '/api/me/profile', { credentials: 'include' }); }
   catch (e) { console.warn('Spring에 연결하지 못함:', e.message); }   // 꺼져 있어도 일반 안내는 받을 수 있게
-  const headers = { 'Content-Type': 'application/json' };
-  if (me?.ok) headers['X-XSRF-TOKEN'] = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/)?.[1] ?? '';
-  const body = { messages };
-  if (me?.ok && changed) {
-    const profile = { ...await me.json() }, household = {};
-    for (const [key, value] of Object.entries(changed)) (HOUSEHOLD.includes(key) ? household : profile)[key] = value;
-    if (changed.regionSido !== undefined) profile.regionGu = null;   // 다른 시·도에 내 구가 붙지 않게
-    Object.assign(body, { profile, household });
+  const guest = me?.status === 401;
+  let choice = { profile: false, sensitive: false };
+  if (me?.ok) {
+    const userId = await whoami();
+    choice = consents()[userId] ?? await askConsent(userId);
+    $('openConsent').hidden = !consents()[userId];
   }
-  const r = await fetch((me?.ok ? SPRING : '') + '/api/chat', {
-    method: 'POST', headers, credentials: me?.ok ? 'include' : 'same-origin', body: JSON.stringify(body),
+  const headers = { 'Content-Type': 'application/json' };
+  // 동의하지 않았으면 로그인 전과 같은 길로 보낸다. 내 정보로 만든 앞 답에도 나이 같은 정보가 있어 공고 이름만 남긴다
+  const personal = choice.profile;
+  const body = { messages: messages.map(({ role, content, sources, mine }) => ({ role, content: (mine && !personal ? '앞에서 안내한 답' : content) + sourceNames({ sources }) })) };
+  if (personal) headers['X-XSRF-TOKEN'] = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/)?.[1] ?? '';
+  if (personal) {
+    const saved = await me.json(), profile = { ...saved }, household = {};
+    for (const [key, value] of Object.entries(changed ?? {})) (HOUSEHOLD.includes(key) ? household : profile)[key] = value;
+    if (changed?.regionSido !== undefined) profile.regionGu = null;   // 다른 시·도에 내 구가 붙지 않게
+    // 장애인만 빼면 "장애인이 아님"으로 판정되므로 특별 조건 전체를 "모름"으로 둔다
+    const hidden = !choice.sensitive && profile.specialConditions?.includes('장애인');
+    if (hidden) profile.specialConditions = null;
+    if (changed || hidden) Object.assign(body, { profile, household });
+  }
+  const r = await fetch((personal ? SPRING : '') + '/api/chat', {
+    method: 'POST', headers, credentials: personal ? 'include' : 'same-origin', body: JSON.stringify(body),
   });
   const data = await r.json();
   if (!r.ok) throw new Error(data.error || data.message || r.statusText);
   // 401은 로그인하지 않은 것이라 정상이다. 내 조건을 묻는 질문일 때만 비서로 가는 버튼을 보여 준다
-  if (!me?.ok && me?.status !== 401) data.reply += '\n\n' + NO_PROFILE;
-  if (data.personal) data.secretary = me?.ok ? 'profile' : me?.status === 401 ? 'login' : undefined;
-  data.tried = Boolean(body.profile);
+  if (!me?.ok && !guest) data.reply += '\n\n' + NO_PROFILE;
+  if (data.personal) data.secretary = personal ? 'profile' : guest ? 'login' : undefined;
+  data.tried = Boolean(personal && changed);
+  data.mine = personal;
   return data;
 }
 
@@ -469,8 +527,8 @@ async function send(text, until) {
   const before = until === undefined ? [] : c.messages.findLast((m) => m.role === 'assistant')?.conditions ?? [];
   try {
     // 최근 20개만 문맥으로. 화면용 안내는 뺀다
-    const data = await ask([...c.messages.slice(0, until ?? -1), c.messages.at(-1)].slice(-20).map((m) => ({ role: m.role, content: m.content.replace(NO_PROFILE, '') + sourceNames(m) })), trying.get(c.id));
-    c.messages.push({ role: 'assistant', content: data.reply, sources: data.sources, secretary: data.secretary, more: data.more, follow: data.follow, conditions: Object.keys(CONDITIONS).filter((key) => before.includes(key) || data.conditions?.includes(key)), tried: data.tried, day: dayKey() });
+    const data = await ask([...c.messages.slice(0, until ?? -1), c.messages.at(-1)].slice(-20).map((m) => ({ role: m.role, content: m.content.replace(NO_PROFILE, ''), sources: m.sources, mine: m.mine })), trying.get(c.id));
+    c.messages.push({ role: 'assistant', content: data.reply, sources: data.sources, secretary: data.secretary, more: data.more, follow: data.follow, conditions: Object.keys(CONDITIONS).filter((key) => before.includes(key) || data.conditions?.includes(key)), tried: data.tried, mine: data.mine, day: dayKey() });
     c.updated = Date.now(); save();
   } catch (e) {
     console.error('답변 실패:', e.message);
@@ -537,6 +595,7 @@ async function loadQuestions() {
     const r = await fetch(SPRING + '/api/chat/starters', { credentials: 'include' });
     if (!r.ok) { if (r.status !== 401) console.warn('내 조건에 맞는 질문을 받지 못함:', r.status); return; }
     mine = await r.json();
+    $('openConsent').hidden = !consents()[await whoami()];
   } catch (e) { console.warn('내 조건에 맞는 질문을 받지 못함:', e.message); return; }
   const age = mine.thirties ? 30 : 20, questions = mine.questions.map((q) => [q.label, q.question]);
   if (!questions.length) { showAge(age); return; }

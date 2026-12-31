@@ -23,6 +23,8 @@ def chat(system: str, messages: list[Message], shape: type[BaseModel] | None = N
             headers={"Authorization": f"Bearer {config.OPENAI_API_KEY}"},
             json={
                 "model": config.OPENAI_MODEL,
+                # 비워 두면 OpenAI 프로젝트 설정에 따라 대화가 따로 저장될 수 있다. 화면의 동의서에 적은 보관 기간과 맞춘다
+                "store": False,
                 "messages": [{"role": "system", "content": system}] + [m.model_dump() for m in messages],
                 **({"response_format": {"type": "json_schema", "json_schema": {"name": shape.__name__, "strict": True, "schema": shape.model_json_schema()}}} if shape else {}),
             },
