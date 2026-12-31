@@ -102,9 +102,21 @@ class DraftsTest(unittest.TestCase):
         self.assertEqual(r.json()["questions"], [])
         self.assertEqual(self.draft([], fields=[field("f1", fillBy="USER")])["sections"], [])
 
-    def test_초안_전에_칸마다_최대_3개를_확인받는다(self):
+    def test_초안_전에_칸마다_최대_1개만_더_묻는다(self):
         out = self.draft([confirm_for("f2", "f1", "f1", "f1", "f1", "f9")], fields=[field("f1"), field("f2")])
-        self.assertEqual(([q["fieldId"] for q in out["questions"]], out["sections"]), (["f1", "f1", "f1", "f2"], []))
+        self.assertEqual(([q["fieldId"] for q in out["questions"]], out["sections"]), (["f1", "f2"], []))
+
+    def test_더_물을_것이_없으면_바로_초안을_쓴다(self):
+        out = self.draft([confirm_for(), text(f1="글입니다."), checked(f1=[])])
+        self.assertEqual((out["questions"], out["sections"][0]["text"], self.ask.call_count), ([], "글입니다.", 3))
+
+    def test_확인_질문에_직접_적은_답도_글쓰기에_넘긴다(self):
+        answers = [dict(fieldId="f1", question="무엇인가요?", answer="휴대폰 교육"),
+                   dict(fieldId="f1", question="사진 보내기부터 알려 드리나요?", answer="아니요, 길 찾기부터 2명씩 해요", more=True)]
+        out = self.draft([text(f1="2명씩 길 찾기를 알려 드립니다."), checked(f1=[])], asked=True, answers=answers)
+        for call in self.ask.call_args_list:  # 글쓰기와 검토 모두 짐작보다 적은 답을 따른다
+            self.assertIn("아니요, 길 찾기부터 2명씩 해요 (신청자가 직접 적음. 질문에 적힌 짐작과 다르면 이 답이 맞다)", call.args[1])
+        self.assertTrue(all(c["passed"] for c in out["review"]))
 
     def test_이미_확인질문을_받은_칸은_다시_묻지_않는다(self):
         answers = [
@@ -130,7 +142,8 @@ class DraftsTest(unittest.TestCase):
         self.assertTrue(all(c["passed"] for c in out["review"]))  # "네"라고 한 질문의 숫자는 지어낸 것이 아니다
 
     def test_답이_넉넉한데_짧으면_다시_쓴다(self):
-        answers = [dict(fieldId="f1", question=f"{i}인가요?", answer="네") for i in range(drafts.ENOUGH)]
+        half = drafts.ENOUGH // 2
+        answers = [dict(fieldId="f1", question="이유는?", answer="나" * half), dict(fieldId="f1", question="다" * half, answer="네", more=True)]
         long = "가" * drafts.LENGTH[0]
         out = self.draft([text(f1="짧음"), checked(f1=[]), text(f1=long), checked(f1=[])], asked=True, answers=answers)
         self.assertEqual(out["sections"][0]["text"], long)

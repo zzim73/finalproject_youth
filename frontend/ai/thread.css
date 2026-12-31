@@ -1,7 +1,7 @@
 /* 문서 작성 스레드. 색과 모양은 채팅 화면(chat.css)과 맞춘다. 채팅 옆 패널(480px)에 그대로 들어가는 크기다. 창이 넓어도 더 커지지 않는다 */
 body { margin: 0; background: #eef2fd; }
 
-#thread { box-sizing: border-box; display: flex; flex-direction: column; max-width: 480px; min-height: 100dvh; margin: 0 auto; padding: 0 16px; background: #fff; color: #333; font: 15px/1.7 'Noto Sans KR', sans-serif; overflow-wrap: anywhere; word-break: keep-all; }
+#thread { box-sizing: border-box; display: flex; flex-direction: column; max-width: 480px; min-height: 100dvh; margin: 0 auto; padding: 0 16px; background: #fff; color: #14213b; font: 15px/1.7 'Noto Sans KR', sans-serif; overflow-wrap: anywhere; word-break: keep-all; }
 #thread > div:last-child { flex: 1; display: flex; flex-direction: column; }
 #thread h1 { margin: 0; font-size: 17px; font-weight: 500; letter-spacing: -.5px; }
 #thread h2 { margin: 24px 0 8px; font-size: 15px; font-weight: 500; }
@@ -16,13 +16,14 @@ body { margin: 0; background: #eef2fd; }
 #thread .error { margin: 12px 0; padding: 12px 16px; border-radius: 12px; background: #fdecec; color: #a12626; }
 #thread .error a { color: inherit; font-weight: 700; }
 #thread .error:empty { display: none; }
-#thread .home { display: block; padding-top: 12px; text-decoration: none; }
+#thread .home { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; color: #304468; font-size: 14px; text-decoration: none; }
+#thread .home .bi-chevron-left::before { content: ""; display: inline-block; width: 7px; height: 7px; margin: 0 2px 0 4px; border: solid currentColor; border-width: 0 0 2px 2px; transform: rotate(45deg); vertical-align: 1px; }
 
-#thread button { padding: 9px 18px; border: 1px solid #4066e1; border-radius: 10px; background: #4066e1; color: #fff; font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; }
+#thread button { min-height: 44px; padding: 9px 18px; border: 1px solid #4066e1; border-radius: 10px; background: #4066e1; color: #fff; font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; }
 #thread button:hover:enabled { background: #395cca; }
 #thread button:disabled { opacity: .5; cursor: default; }
 #thread button.ghost, #thread .chip, #thread .copy button { border-color: #d5ddf8; background: #fff; color: #395cca; }
-#thread button.ghost:hover:enabled, #thread .chip:hover:enabled, #thread .copy button:hover:enabled { border-color: #4066e1; background: #eef2fd; }
+#thread button.ghost:hover:enabled, #thread .chip:not([aria-pressed=true]):hover:enabled, #thread .copy button:hover:enabled { border-color: #4066e1; background: #eef2fd; }
 #thread button.plain { padding: 9px 10px; border-color: transparent; background: none; color: #666; font-weight: 400; }
 #thread button.plain:hover:enabled { color: #395cca; }
 
@@ -46,19 +47,31 @@ body { margin: 0; background: #eef2fd; }
 #thread .rows .doc + .doc { margin-top: 8px; }
 
 /* 제목과 단계 표시. 스크롤해도 위에 남는다 */
-#thread header { position: sticky; top: 0; z-index: 1; margin-bottom: 16px; padding: 10px 0; border-bottom: 1px solid #e6e9f2; background: #fff; }
-#thread .kind { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #666; font-size: 12px; }
-#thread header h1 { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#thread .steps { display: flex; align-items: center; gap: 2px; margin-top: 6px; font-size: 12px; white-space: nowrap; }
-#thread .steps button, #thread .steps > span { display: inline-flex; align-items: center; gap: 3px; padding: 8px 2px; border: 0; border-radius: 6px; background: none; color: #666; font-size: inherit; font-weight: 400; }
+#thread header { position: sticky; top: 0; z-index: 4; margin-bottom: 16px; padding-top: 3px; border-bottom: 1px solid #e6e9f2; background: #fff; }
+#thread .kind { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12px; color: #52627c; }
+#thread .saveState { display: flex; align-items: center; gap: 6px; margin-left: auto; min-height: 44px; font-size: 13px; }
+#thread .saveState button { padding: 6px 12px; font-size: inherit; }
+#thread .saveState [role=status]:not(:empty) { display: inline-flex; gap: 6px; align-items: center; padding: 4px 8px; border-radius: 8px; color: #42587a; background: #f2f5fa; }
+#thread .saveState[data-state=done] [role=status] { background: #e8f8f0; color: #12693f; }
+#thread .saveState:is([data-state=form], [data-state=saved], [data-state=done]) [role=status]::before { content: ""; width: 10px; height: 13px; border: 1.5px solid currentColor; border-radius: 2px; background: linear-gradient(currentColor,currentColor) center 4px / 6px 1px no-repeat, linear-gradient(currentColor,currentColor) center 7px / 6px 1px no-repeat; }
+#thread .saveState[data-state=saving] [role=status]::before { content: ""; width: 12px; height: 12px; border: 2px solid #cbd5ed; border-top-color: #4066e1; border-radius: 50%; animation: spin .8s linear infinite; }
+#thread .saveState:is([data-state=retry], [data-state=failed]) [role=status] { background: #fdecec; color: #a12626; }
+#thread .saveState[data-state=pending] [role=status] { background: #fff4e0; color: #805000; }
+#thread header h1 { margin: 2px 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#thread .steps { display: flex; gap: 2px; }
+#thread .steps button { min-width: 0; flex: 1; padding: 4px 0; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: #52627c; font-size: 13px; font-weight: 400; }
 #thread .steps button:hover:enabled { background: #eef2fd; }
-#thread .steps .bi-chevron-right { color: #b5bacb; font-size: 10px; }
-#thread .steps .done { color: #17804b; }
-#thread .steps .left { color: #8a5200; }
-#thread .steps [aria-current] { color: #395cca; font-weight: 500; }
+#thread .steps [aria-current] { border-bottom-color: #4066e1; color: #3157c9; font-weight: 700; }
+#thread .responses, #thread .edits { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; margin: 6px 0 16px; }
+#thread .responses button { padding: 6px 10px; font-size: 13px; color: #3054ba; }
+#thread .responses button:first-child { background: #eef3ff; border-color: #b2c4ff; }
+/* 이 단계를 마쳐 넘어가도 될 때 */
+#thread .responses button.ready { border-color: #4066e1; background: #4066e1; color: #fff; }
+#thread .responses button.ready:hover:enabled { background: #395cca; }
+#thread .againDocs { scroll-margin: 138px 0 116px; }
 
 /* 말풍선 */
-#thread .step { scroll-margin-top: 130px; outline: none; }
+#thread .step { scroll-margin-top: 148px; outline: none; }
 #thread .msg { display: flex; gap: 8px; margin-bottom: 14px; }
 #thread .avatar { flex: none; width: 32px; height: 32px; border-radius: 50%; overflow: hidden; background: #eef2fd; }
 #thread .avatar img { display: block; width: 100%; }
@@ -71,10 +84,9 @@ body { margin: 0; background: #eef2fd; }
 #thread .user .talk { display: flex; flex-direction: column; align-items: flex-end; }
 #thread .user .bubble { border-radius: 14px 4px 14px 14px; background: #4066e1; color: #fff; white-space: pre-wrap; }
 #thread .user .talk > * + * { margin-top: 3px; }
-#thread .back, #thread .user details > summary { display: inline-flex; align-items: center; min-height: 44px; padding: 10px 6px; border: 0; background: none; color: #395cca; font-size: 13px; font-weight: 400; text-align: right; }
+#thread .back { display: inline-flex; align-items: center; min-height: 44px; padding: 10px 6px; border: 0; background: none; color: #395cca; font-size: 13px; font-weight: 400; text-align: right; }
 #thread .back:hover:enabled { background: none; text-decoration: underline; }
 #thread .user .talk > .back { margin: -6px -6px -8px 0; }
-#thread .user details[open] { width: 100%; }
 
 /* 말풍선 아래의 카드 */
 #thread .card { box-sizing: border-box; width: 100%; padding: 12px 14px; border: 1px solid #e6e9f2; border-radius: 12px; background: #fff; color: inherit; font-size: 13.5px; text-decoration: none; }
@@ -106,6 +118,13 @@ body { margin: 0; background: #eef2fd; }
 #thread .boxes .back { margin: -10px -6px -10px auto; font-size: 12px; }
 #thread .in { padding: 7px 11px; border: 1px solid #e3e7f1; border-radius: 8px; background: #fafbfd; }
 #thread .in.empty { color: #666; }
+#thread .upcoming { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 2px; }
+#thread .jumpChip { min-height: 36px; padding: 4px 11px; border: 1px dashed #b9c7f5; border-radius: 18px; background: #f8faff; color: #395cca; font-size: 12.5px; font-weight: 400; }
+#thread .jumpChip:hover:enabled { border-style: solid; border-color: #4066e1; background: #eef2fd; }
+#thread .formCard .remainRow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; margin-bottom: 4px; }
+#thread .formCard .remainBar { flex: 1 1 160px; }
+#thread .formCard .filterBtn { min-height: 36px; padding: 4px 10px; font-size: 12.5px; }
+#thread .formCard .filterBtn[aria-pressed=true] { border-color: #4066e1; background: #eef2fd; color: #274ecc; }
 
 /* 파일 올리기 */
 #thread .drop { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 20px 16px; border: 1.5px dashed #b9c7f5; border-radius: 12px; background: #fbfcff; text-align: center; cursor: pointer; }
@@ -119,17 +138,36 @@ body { margin: 0; background: #eef2fd; }
 #thread form.card button { width: 100%; margin-top: 12px; padding: 12px; }
 #thread .user form.card { margin-top: 8px; }
 
-/* 접는 상자 */
-#thread summary { cursor: pointer; }
-#thread details.card > summary { font-weight: 500; }
-#thread summary .sub { display: block; font-weight: 400; }
-#thread summary .tag { margin-left: 6px; }
-#thread details.card[open] > summary { margin-bottom: 8px; }
-#thread details.card > .card { margin-top: 8px; }
-#thread .docs { padding-left: 0; list-style: none; }
-#thread .docs li { padding: 6px 0; border-bottom: 1px dashed #e6e9f2; }
+/* 대화에서 잠깐 열어 보는 작업 */
+#thread .sheetWrap { display: inline-block; max-width: 100%; }
+#thread .linkAction { padding: 4px 6px; color: #3559be; background: #fff; border: 0; font-size: 13px; text-decoration: underline; text-underline-offset: 4px; }
+#thread .linkAction:hover:enabled { background: #eef3ff; }
+#thread .sheet { box-sizing: border-box; width: min(456px, 100% - 24px); max-height: 86dvh; padding: 16px; border: 1px solid #dde4f3; border-radius: 18px; background: #fff; color: #14213b; box-shadow: 0 16px 42px #14213b22; font-size: 14px; text-align: left; }
+#thread .sheet::backdrop { background: #14213b45; }
+#thread .sheetHead { display: flex; align-items: center; justify-content: space-between; position: sticky; top: -16px; background: #fff; z-index: 4; font-size: 16px; }
+#thread .sheetHead button { flex: none; }
+#thread .sheet > .card, #thread .sheet > button, #thread .pastVersion button { margin-top: 12px; }
+#thread .pastVersion { padding: 14px 0; border-top: 1px solid #dce3f0; }
+#thread .rowTitle { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 8px; font-size: 14px; font-weight: 500; }
+
+/* 서류 분류와 준비 상태 */
+#thread .tabs { display: flex; gap: 3px; margin-bottom: 8px; }
+#thread .tabs button { flex: 1; padding: 0; border: 0; border-bottom: 2px solid #dde3ef; border-radius: 0; background: #fff; color: #515f7b; font-size: 13px; }
+#thread .tabs button[aria-pressed=true] { color: #274ecc; background: #f2f6ff; border-color: #4066e1; }
+#thread .docs { list-style: none; margin: 0; padding: 0; }
+#thread .docs li { margin: 0; border-bottom: 1px solid #eef1f7; }
 #thread .docs li:last-child { border: 0; }
-#thread .docs details > div { padding-left: 16px; }
+#thread .checkHint { margin-top: 6px; font-size: 12px; }
+#thread .docs label { display: flex; gap: 10px; align-items: center; min-height: 46px; font-size: 14px; cursor: pointer; }
+#thread .docs input { width: 19px; height: 19px; flex: none; margin: 0; accent-color: #4066e1; }
+#thread .docs label > span { padding-block: 6px; }
+#thread .docs small { display: block; font-size: 12px; }
+#thread .docs input:checked + span .docname { text-decoration: line-through; color: #58657c; }
+#thread .docMeter { display: flex; align-items: center; gap: 12px; padding: 8px 0; color: #3559be; font-size: 13px; }
+#thread .docMeter progress { appearance: none; min-width: 0; flex: 1; width: 80px; height: 6px; accent-color: #4066e1; border-radius: 9px; overflow: hidden; background: #e6ebf6; border: 0; }
+#thread .docMeter progress::-webkit-progress-bar { background: #e6ebf6; }
+#thread .docMeter progress::-webkit-progress-value { background: #4066e1; }
+#thread .docMeter progress::-moz-progress-bar { background: #4066e1; }
 #thread .row { margin-top: 8px; padding-top: 8px; border-top: 1px dashed #e6e9f2; }
 #thread .row p { margin-top: 8px; }
 #thread .row p b { display: block; color: #333; }
@@ -146,24 +184,34 @@ body { margin: 0; background: #eef2fd; }
 #thread .draftbox { padding: 0; overflow: hidden; }
 #thread .draftbox > .cardhead { margin: 0; padding: 9px 14px; background: #eef2fd; }
 #thread .draftbox > .cardhead .tag { background: #fff; }
-#thread .step .msg { scroll-margin: 140px 0 200px; } /* 위아래에 붙어 있는 줄에 가리지 않게 */
-#thread .sec.fresh, #thread .sec.live { background: #f8f9fe; box-shadow: inset 3px 0 #4066e1; }
+#thread .step .msg { scroll-margin: 140px 0 116px; } /* 위아래에 붙어 있는 줄에 가리지 않게 */
+#thread .sec.live { background: #f8f9fe; box-shadow: inset 3px 0 #4066e1; }
 #thread .draftbox .tag.live { background: #fff4e0; color: #8a5200; }
 #thread .live-text { padding: 5px 0; color: #333; font: 14px/1.7 'Noto Sans KR', sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; word-break: keep-all; }
 #thread .sec h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 0 2px; color: #395cca; font-size: 13px; font-weight: 500; }
 #thread .sec h3 .sub, #thread .sec h3 .warn { font-size: 12px; font-weight: 400; }
-#thread .sec h3 .quick { margin-left: auto; min-height: 32px; padding: 3px 9px; border-radius: 7px; font-size: 12px; }
-#thread .diffbox { margin: 6px 0 8px; padding: 9px 11px; border: 1px solid #d5ddf8; border-radius: 8px; background: #fff; font-size: 13px; line-height: 1.65; }
-#thread .diffhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; color: #555; font-size: 12px; }
-#thread .diffbody { white-space: pre-wrap; overflow-wrap: anywhere; word-break: keep-all; }
-#thread .diffbody del { padding: 0 2px; border-radius: 3px; background: #fdecec; color: #a12626; text-decoration: line-through; }
-#thread .diffbody ins { padding: 0 2px; border-radius: 3px; background: #e3f5eb; color: #12693f; text-decoration: none; font-weight: 500; }
+#thread .edits { margin: 4px 0 0; }
+#thread .edits button { padding: 5px 8px; font-size: 13px; }
+#thread .edits .linkAction { background: #eaf0ff; color: #2c50b6; text-decoration: none; border-radius: 11px; padding: 6px 10px; }
+#thread .edits .linkAction:hover:enabled { background: #dce7ff; }
+#thread .sec.fresh h3 .tag { margin-left: auto; }
+#thread .sec.fresh .paper { margin-top: 4px; }
+#thread .paper .added { background: #e1ecff; box-shadow: inset 0 -1px #7b9ce6; border-radius: 3px; color: transparent; }
+#thread .compareLegend { margin: 4px 0; font-size: 12px; color: #52627c; }
+#thread .comparison { display: flex; flex-direction: column; gap: 14px; }
+#thread .comparePart { padding: 13px 14px; border-radius: 14px; background: #f3f5f9; }
+#thread .comparePart.after { background: #f3f7ff; border: 1px solid #ccdafa; }
+#thread .comparePart h3 { display: flex; justify-content: space-between; align-items: center; font-size: 14px; margin: 0 0 8px; color: #46536a; }
+#thread .comparePart h3 small { font-size: 12px; font-weight: 400; color: #57677e; }
+#thread .comparePart p { white-space: pre-wrap; line-height: 1.8; font-size: 14px; }
+#thread .comparePart.after h3 { color: #284fc6; }
+#thread .comparePart ins { color: #1d429e; background: #dbe8ff; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: #6d90e2; border-radius: 3px; }
+#thread .comparison .ghost { width: 100%; font-size: 13px; }
 
 /* 진행 바와 단계 표시 */
 #thread .prog { padding: 11px 13px; border: 1px solid #d5ddf8; border-radius: 12px; background: #f8faff; }
 #thread .prog-top { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 500; color: #2b459e; }
 #thread .prog-msg { flex: 1; min-width: 0; }
-#thread .prog-time { flex: none; color: #666; font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
 #thread .spin { flex: none; width: 15px; height: 15px; border: 2px solid #c9d5fb; border-top-color: #4066e1; border-radius: 50%; animation: spin .8s linear infinite; }
 #thread .pbar { height: 6px; margin: 9px 0 8px; border-radius: 999px; background: #e3e9fc; overflow: hidden; }
 #thread .pfill { position: relative; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #4066e1, #6b8cff); transition: width .35s ease; }
@@ -188,14 +236,16 @@ body { margin: 0; background: #eef2fd; }
 #thread .reviewhead b { color: #17804b; }
 #thread .reviewhead b.check, #thread .review li.check i { color: #8a5200; }
 #thread .reviewhead .sub { margin-left: auto; font-size: 12px; }
-#thread .review ul { margin: 4px 0 0; padding: 0; list-style: none; }
-#thread .review li { display: flex; gap: 7px; margin: 0; padding: 2px 0; color: #555; font-size: 13px; }
+#thread .review ul { display: flex; flex-wrap: wrap; gap: 0 12px; margin: 4px 0 0; padding: 0; list-style: none; }
+#thread .review li { display: flex; gap: 4px; margin: 0; padding: 2px 0; color: #555; font-size: 13px; }
 #thread .review li i { color: #1a8f54; }
 #thread .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 9px 14px; border-top: 1px solid #e6e9f2; }
+#thread .draftbox:not(:has(.sec + .sec)) .foot { display: none; }
 #thread .foot button { padding: 6px 13px; border-radius: 8px; font-size: 13px; }
 #thread .foot .sub { font-size: 12px; }
 #thread .sec + .sec { border-top: 1px dashed #e6e9f2; }
 #thread .draft { margin: 0; white-space: pre-wrap; }
+#thread .ideas { margin: 6px 0; padding: 10px 14px; border-radius: 10px; background: #eef4ff; font-size: 13px; }
 #thread .gaps { margin: 6px 0; padding: 10px 14px; border-radius: 10px; background: #fff4c2; font-size: 13px; }
 #thread .waiting::after { content: '…'; animation: wait 1.2s step-end infinite; }
 @keyframes wait { 50% { opacity: 0; } }
@@ -213,23 +263,21 @@ body { margin: 0; background: #eef2fd; }
 #thread .card > div + button { margin-top: 12px; }
 #thread .card ol .back { margin: -10px 0; padding: 10px 4px; }
 
-/* 아래에 붙어 있는 줄: 저장 상태, 다음, 입력창 */
-#thread .save { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: auto; padding: 12px 0 10px; background: #fff; box-shadow: 0 -14px 14px #fff; }
-#thread .save > .sub { flex: 1; }
-#thread .save > .error { flex: 0 0 100%; box-sizing: border-box; margin: 0; padding: 10px 14px; font-size: 13px; }
-#thread .composer { flex: 0 0 100%; }
-#thread .composer .where { padding: 0 4px 5px; color: #666; font-size: 12px; }
-#thread .composer .where.secret { color: #12693f; }
-#thread .composer .where:empty { display: none; }
-#thread .composer .where i { margin-right: 5px; }
-#thread .type { display: flex; align-items: flex-end; gap: 10px; padding: 6px 6px 6px 16px; border: 1.5px solid #4066e1; border-radius: 14px; background: #fff; }
-#thread .type:has(:disabled:not(button)) { border-color: #e6e9f2; background: #f6f7fb; }
-#thread .type:focus-within { box-shadow: 0 0 0 3px #d5ddf8; }
-#thread .type textarea { flex: 1; min-width: 0; box-sizing: border-box; max-height: 160px; padding: 8px 0; border: 0; outline: 0; background: none; color: #333; font: inherit; font-size: 16px; line-height: 1.6; field-sizing: content; resize: none; }
+/* 질문과 수정 요청을 받을 때만 입력창을 표시한다. */
+#thread .save { position: sticky; bottom: 0; z-index: 3; margin-top: auto; padding: 7px 0; background: #fff; box-shadow: 0 -4px 8px #fff; }
+#thread .save:has(.composer[hidden]):has(.error:empty):not(:has(.prog)) { display: none; }
+#thread .save > .error { margin: 0; padding: 10px 14px; font-size: 13px; }
+#thread .type { display: flex; align-items: center; gap: 10px; padding: 1px 1px 1px 13px; border: 1px solid #a9bcec; border-radius: 24px; background: #fff; }
+#thread .type:focus-within { border-color: #4066e1; box-shadow: 0 0 0 3px #d5ddf8; }
+#thread .type textarea { flex: 1; min-width: 0; box-sizing: border-box; max-height: 94px; padding: 8px 0; border: 0; outline: 0; background: none; color: #333; font: inherit; font-size: 16px; line-height: 1.4; field-sizing: content; resize: none; }
 #thread .type textarea::placeholder { color: #757575; font-size: 15px; }
-#thread .type button { flex: none; width: 40px; height: 40px; padding: 0; border-radius: 10px; font-size: 17px; }
-#thread .type button:disabled { opacity: 1; border-color: #b1bdf0; background: #b1bdf0; }
-#thread .notice { flex: 0 0 100%; color: #757575; font-size: 12px; text-align: center; }
-@media (max-height: 600px) { #thread .save .notice { display: none; } }
+#thread .type button { flex: none; width: 44px; height: 44px; padding: 0; border-radius: 50%; }
+#thread .type button::before { content: ""; display: block; margin: auto; width: 20px; height: 20px; background: currentColor; clip-path: polygon(0 35%, 100% 0, 64% 100%, 47% 56%, 79% 20%, 40% 48%); }
+#thread .type button:disabled { opacity: 1; border-color: #e9eef7; background: #e9eef7; color: #52627c; }
+@media (max-width: 360px) {
+  #thread .steps button { font-size: 12px; }
+  #thread .card { padding: 10px; }
+  #thread .type textarea::placeholder { font-size: 13px; }
+}
 
-@media (prefers-reduced-motion: reduce) { #thread .waiting::after, #thread .spin, #thread .pfill::after { animation: none; } }
+@media (prefers-reduced-motion: reduce) { #thread .waiting::after, #thread .spin, #thread .pfill::after, #thread .saveState[data-state=saving] [role=status]::before { animation: none; } }

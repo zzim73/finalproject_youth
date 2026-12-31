@@ -139,6 +139,13 @@ def read(name: str, data: bytes) -> str:
     return text
 
 
+def _cell(s: str) -> str:
+    """칸 안의 줄바꿈은 " / "로 남긴다. "기업소개⏎페이지"처럼 짧은 제목이 두 줄이면 AI가 뒷줄을 빼거나 두 칸으로 나눠서 이어 붙인다"""
+    lines = [x.strip() for x in s.strip().split("\n") if x.strip()]
+    title = len(lines) == 2 and len("".join(lines)) <= 20 and re.fullmatch(r"[가-힣A-Za-z\s]+", lines[0]) and re.fullmatch(r"[가-힣A-Za-z\s]+|\([가-힣A-Za-z\s]+\)", lines[1])
+    return (" " if title else " / ").join(lines)
+
+
 def view(text: str) -> str:
     """표의 칸들을 한 줄로 모은다: '# 성명 | 홍길동 | 생년월일'. LLM에 넣는 모양이자 원문 대조용"""
     out, last = "", None
@@ -148,7 +155,7 @@ def view(text: str) -> str:
             out += " | " if m[1] == last and m[2] != "0" else "\n# "
             last = m[1]
         elif last is not None and len(part) < 1500:
-            out += re.sub(r"\s*\n\s*", " / ", part.strip())
+            out += _cell(part)
         else:
             out += part.strip()
     return re.sub(r"[ \t]+", " ", out)

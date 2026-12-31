@@ -138,4 +138,40 @@ class ThreadAnswerTest {
         db.sql("delete from thread_doc where thread_id = ?").param(thread).update();
         save(me, now(), "null", "{}", "{}").andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("양식을 먼저 올려 주세요."));
     }
+
+    @Test
+    void 이전_스레드의_공통_값과_계정_이메일을_미리_채운다() throws Exception {
+        // 다른 스레드가 없을 때는 프로필(생년월일·성별)과 로그인 계정 이메일만 채운다
+        String initial = detail();
+        assertThat((String) JsonPath.read(initial, "$.profile.생년월일")).isEqualTo("2000-01-02");
+        assertThat((String) JsonPath.read(initial, "$.profile.성별")).isEqualTo("여성");
+        assertThat((String) JsonPath.read(initial, "$.profile.이메일")).isEqualTo("answer-me@example.com");
+
+        Long myId = db.sql("select user_id from thread where thread_id = ?").param(thread).query(Long.class).single();
+        Long otherId = users.findByEmail("answer-other@example.com").orElseThrow().getUserId();
+
+        // 내 예전 스레드(성명·주소·생년월일), 내 더 최근 스레드(전화번호·이메일), 남의 스레드(성명·주소)를 만든다
+        long older = db.sql("insert into thread (user_id, thread_type, title, status, updated_at) values (?, 'HOUSING', '예전', 'OPEN', now() - interval '2 hours') returning thread_id")
+                .param(myId).query(Long.class).single();
+        db.sql("insert into thread_doc (thread_id, version, doc_type, content) values (?, 1, 'ANSWERS', ?)")
+                .params(older, "{\"common\":{\"성명\":\"김가상\",\"주소\":\"서울시 마포구 1\",\"생년월일\":\"1990-01-01\",\"전화번호\":\"010-1111-1111\"}}").update();
+
+        long recent = db.sql("insert into thread (user_id, thread_type, title, status, updated_at) values (?, 'POLICY', '최근', 'DONE', now() - interval '1 hour') returning thread_id")
+                .param(myId).query(Long.class).single();
+        db.sql("insert into thread_doc (thread_id, version, doc_type, content) values (?, 1, 'ANSWERS', ?)")
+                .params(recent, "{\"common\":{\"전화번호\":\"010-9999-9999\",\"이메일\":\"apply@example.com\",\"성명\":\"\"}}").update();
+
+        long alien = db.sql("insert into thread (user_id, thread_type, title, status, updated_at) values (?, 'HOUSING', '남의글', 'OPEN', now()) returning thread_id")
+                .param(otherId).query(Long.class).single();
+        db.sql("insert into thread_doc (thread_id, version, doc_type, content) values (?, 1, 'ANSWERS', ?)")
+                .params(alien, "{\"common\":{\"성명\":\"남의이름\",\"주소\":\"남의주소\"}}").update();
+
+        String after = detail();
+        assertThat((String) JsonPath.read(after, "$.profile.생년월일")).isEqualTo("2000-01-02"); // 프로필이 이전 스레드보다 우선
+        assertThat((String) JsonPath.read(after, "$.profile.성별")).isEqualTo("여성");
+        assertThat((String) JsonPath.read(after, "$.profile.성명")).isEqualTo("김가상");       // 최근 스레드의 빈 값과 남의 스레드는 무시하고 예전 스레드 값을 가져온다
+        assertThat((String) JsonPath.read(after, "$.profile.주소")).isEqualTo("서울시 마포구 1");
+        assertThat((String) JsonPath.read(after, "$.profile.전화번호")).isEqualTo("010-9999-9999"); // 최근 스레드 값이 예전 스레드보다 우선
+        assertThat((String) JsonPath.read(after, "$.profile.이메일")).isEqualTo("apply@example.com"); // 이전 스레드 이메일이 계정 이메일보다 우선
+    }
 }

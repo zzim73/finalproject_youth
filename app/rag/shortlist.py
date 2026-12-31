@@ -107,7 +107,7 @@ def shortlist(request: RagInput, hits: list[SearchHit], verdicts: list[Verdict])
     if any(h.source is Source.RECRUIT for h in hits):
         lines.append("채용의 근무지역은 일하는 곳이지 자격이 아니다. 사는 곳과 달라도 맞지 않는다고 하지 않는다. 가까운 곳부터 놓았으니 먼 곳도 근무지역을 밝혀 넷을 채운다.")
     shown = ordered[:SHOWN]
-    lines.append(f"아래 문서는 그 가운데 아직 말하지 않은 {len(shown)}건이고, '더 보기'를 누르면 {len(ordered) - len(shown)}건이 이어서 나온다.")
+    lines.append(f"아래 문서는 그 가운데 아직 말하지 않은 것 중 앞의 {len(shown)}건이다." + (" 나머지는 '더 보기'를 누르면 이어서 나온다." if len(ordered) > len(shown) else ""))
     out = {i for h in hits if barriers[h.doc_id] is Barrier.CHECKED for i in h.item_ids}
     blocked = unmet_conditions([v for v in verdicts if v.item_id in out])
     blocked |= {condition for b, condition in CHANGEABLE.items() if b in barriers.values()}

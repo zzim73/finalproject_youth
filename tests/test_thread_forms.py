@@ -81,6 +81,58 @@ class FormsTest(unittest.TestCase):
         self.assertEqual([d["types"] for d in body["documents"]], [["대학생"], [], [], []])
         self.assertEqual(body["applicantTypes"], ["대학생", "신혼부부"])
 
+    def test_반복표와_연번과_동의서_관계는_직접작성으로_돌리고_기업_연락처는_공통에서_뺀다(self):
+        cells = [
+            cell("연번", "기본정보"),
+            cell("접수번호", "기본정보"),
+            cell("관계", "기본정보", 서식="개인정보 수집·이용 동의서", 항목="동의하는 사람"),
+            cell("리모델링 비용 예산액", "기본정보", 표_목록칸=True),
+            cell("기업 전화번호", "기본정보", 공통="전화번호"),
+            cell("전화번호", "기본정보", 항목="기업 현황", 공통="전화번호"),
+            cell("업체 소재지", "기본정보", 공통="주소"),
+            cell("대표자 연락처", "기본정보", 항목="기업 현황", 공통="전화번호"),
+            cell("주소(법인소재지)", "기본정보", 공통="주소"),
+            cell("지원동기", "서술", 표_목록칸=True),  # 서술 칸은 표_목록칸이어도 AI가 쓴다
+        ]
+        llm.ask.side_effect = lambda *a: (RESULT.model_copy(update={"작성할_칸": cells}), USAGE)
+        body = self.send(("신청서.hwpx", FORM)).json()
+        self.assertEqual([(f["fillBy"], f["common"]) for f in body["fields"]], [
+            ("SELF", None),
+            ("SELF", None),
+            ("SELF", None),
+            ("SELF", None),
+            ("USER", None),
+            ("USER", None),
+            ("USER", None),
+            ("USER", "전화번호"),
+            ("USER", "주소"),
+            ("AI", None),
+        ])
+
+    def test_대학생이나_동아리_대표자는_기관이_아니라_본인이다(self):
+        for label, section, common, want in (
+                ("연락처", "대학생 인적사항", "전화번호", "전화번호"), ("이메일", "신청인(대학생)", "이메일", "이메일"),
+                ("연락처", "동아리 대표자 정보", "전화번호", "전화번호"), ("대학원생 연락처", None, "전화번호", "전화번호"),
+                ("주소", "단체 대표 인적사항", "주소", "주소"),
+                # 기관의 것은 그대로 뺀다
+                ("전화번호", "대학교 정보", "전화번호", None), ("연락처", "동아리 현황", "전화번호", None),
+                ("기업 대표전화", None, "전화번호", None), ("전화번호", "신청인(기업) 현황", "전화번호", None),
+                ("전화번호", "기업 대표자 및 기업 현황", "전화번호", None)):
+            with self.subTest(label=label, section=section):
+                self.assertEqual(forms._common(cell(label, "기본정보", 항목=section, 공통=common)), want)
+
+    def test_실무자와_담당자는_직접_작성으로_둔다(self):
+        for label, section, want in (("실무자 성명", None, "SELF"), ("휴대폰", "담당자", "SELF"), ("담당자 이메일", "신청 기업", "SELF"),
+                                     ("성명", "대표자(담당자)", "USER"), ("국고보조금 비율", "총사업비(신청금액)", "SELF"), ("국고보조금 금액", "총사업비(신청금액)", "USER"), ("지분 비율", None, "USER"), ("담당 업무", None, "USER"), ("성명", "신청자 현황", "USER")):
+            with self.subTest(label=label, section=section):
+                self.assertEqual(forms._fill_by(cell(label, "기본정보", 항목=section)), want)
+
+    def test_사업장_주소에_집_주소를_채우지_않는다(self):
+        for label, guide, want in (("주소", "현재 실 사업장 주소지를 기재", None), ("주소(사업장 소재지)", None, None), ("사업장 주소", None, None),
+                                   ("주소", "주민등록상 주소를 기재", "주소"), ("주소(법인소재지)", None, "주소"), ("신청인 주소", "사업장 주소와 다르면 기재", "주소")):
+            with self.subTest(label=label, guide=guide):
+                self.assertEqual(forms._common(cell(label, "기본정보", 안내=guide, 공통="주소")), want)
+
     def test_비밀값이_틀리면_막는다(self):
         self.assertEqual(self.send(("신청서.hwpx", FORM), headers={}).status_code, 401)
         llm.ask.assert_not_called()
@@ -119,6 +171,12 @@ class FormsTest(unittest.TestCase):
 
     def test_표의_한_줄을_모은다(self):
         self.assertIn("# 성명 | 주민등록번호 | 신청 사유", extract.view(extract.read("a.hwpx", FORM)))
+
+    def test_짧은_두_줄_제목은_한_이름으로_잇는다(self):
+        for cell_text, want in (("기업소개\n페이지", "기업소개 페이지"), ("주소\n(사업장 소재지)", "주소 (사업장 소재지)"),
+                                ("□ 개인\n□ 법인", "□ 개인 / □ 법인"), ("지원동기\n* 500자 이내로 쓰세요", "지원동기 / * 500자 이내로 쓰세요")):
+            with self.subTest(cell_text=cell_text):
+                self.assertEqual(extract.view(f"[칸 0,0]{cell_text}[칸 0,1]"), f"\n# {want} | ")
 
 
 class LlmTest(unittest.TestCase):
