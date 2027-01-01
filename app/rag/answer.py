@@ -4,7 +4,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 
 from .llm import chat
-from .schemas import Answer, ConditionCheck, ConditionResult, Household, LlmReply, Message, Profile, RagInput, Role, SearchHit, Source, Verdict
+from .schemas import Answer, ConditionCheck, ConditionResult, Household, LlmReply, Message, Profile, RagInput, Report, Role, SearchHit, Source, Step, Verdict, unreported
 from .shortlist import REGION_LINE, Shortlist
 from .understand import refers_back
 from .verify import CITATION, Basis, Issue, verify
@@ -436,7 +436,8 @@ def shown_text(raw: str) -> str:
     return MARKS.sub("", FOLLOW_LINE.sub("", MORE_LINE.sub("", raw))).strip()
 
 
-def answer(request: RagInput, hits: list[SearchHit], verdicts: list[Verdict], chosen: Shortlist | None = None) -> Answer:
+def answer(request: RagInput, hits: list[SearchHit], verdicts: list[Verdict], chosen: Shortlist | None = None, report: Report = unreported) -> Answer:
+    report(Step.WRITE)
     documents = [describe_hit(n, h, verdicts) for n, h in enumerate(hits, start=1)]
     wide = chosen is not None and bool(chosen.note)
     scope = f"[찾은 범위]\n{chosen.note}\n\n" if wide else ""
@@ -464,6 +465,7 @@ def answer(request: RagInput, hits: list[SearchHit], verdicts: list[Verdict], ch
         earlier="\n".join(m.content for m in history if m.role is Role.ASSISTANT),
     )
     if issues := verify(text, basis):
+        report(Step.FIX)
         # 여러 번 고치게 하면 그만큼 기다려야 해서 한 번만 한다
         fix = FIX + "\n".join(map(describe_issue, issues))
         again = chat(system, [*messages, Message(role=Role.ASSISTANT, content=reply.text), Message(role=Role.USER, content=fix)])

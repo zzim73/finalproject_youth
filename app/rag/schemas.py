@@ -1,4 +1,5 @@
 """단계끼리 주고받는 값의 모양"""
+from collections.abc import Callable
 from datetime import date
 from enum import StrEnum
 
@@ -219,6 +220,24 @@ class RagInput(BaseModel):
 
 class EvalCase(RagInput):
     id: str
+
+
+class Step(StrEnum):
+    """답을 만드는 단계. 화면(frontend/ai/chat.js의 STEPS)이 이 값으로 안내 문구를 고른다"""
+    UNDERSTAND = "understand"
+    SEARCH = "search"
+    REVIEW = "review"
+    RETRY = "retry"
+    JUDGE = "judge"   # 자격 판정은 Spring이 하므로 이 단계만 Spring이 알린다
+    WRITE = "write"
+    FIX = "fix"
+
+
+Report = Callable[[Step], None]
+
+
+def unreported(_: Step) -> None:
+    """진행 상황을 볼 화면이 없을 때(평가, 점검) 쓴다"""
 
 
 class ProfileField(StrEnum):

@@ -2,13 +2,26 @@
 // 로그인했으면 Spring의 /api/chat으로 보낸다. 내 프로필로 자격을 판정한 뒤 같은 Python이 답한다
 // shortcut: 내 컴퓨터의 Spring 주소, 배포하면 바꿈
 const SPRING = 'http://localhost:8080';
-const KEY = 'youth-ai-chats';
 const $ = (id) => document.getElementById(id);
-let chats = JSON.parse(localStorage.getItem(KEY) || '[]');
+let chats = [];        // 지금 주인(owner)의 대화만 담는다
 let current = null;   // 현재 대화 id
 let busy = false;
 
-const save = () => localStorage.setItem(KEY, JSON.stringify(chats));
+// 대화는 계정마다 따로 저장한다. 한 브라우저를 여럿이 쓰면 앞사람의 대화가 보이기 때문이다
+// 계정 구분이 없던 때의 기록('youth-ai-chats')은 누구 것인지 알 수 없어 지우지도 보여 주지도 않는다
+const GUEST = 'guest';
+let owner = null;     // 회원 번호나 GUEST. 아직 확인하지 못했으면 null
+const keyOf = (who) => 'youth-ai-chats-' + who;
+const load = (who) => JSON.parse(localStorage.getItem(keyOf(who)) || '[]');
+const save = () => localStorage.setItem(keyOf(owner), JSON.stringify(chats));
+// 답을 기다리는 동안 계정이 바뀌었으면, 답은 질문한 사람의 기록에 넣는다
+function saveFor(who, c) {
+  if (chats.includes(c)) return save();
+  const list = load(who), at = list.findIndex((x) => x.id === c.id);
+  if (at < 0) return;   // 그사이 지운 대화
+  list[at] = c;
+  localStorage.setItem(keyOf(who), JSON.stringify(list));
+}
 const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // 번호는 답과 공고를 잇는 내부 값이라 저장은 그대로 두고 화면에서만 뺀다. [글](주소) 링크는 건드리지 않는다
@@ -78,14 +91,14 @@ function openSources(m) {
 }
 $('sources').onclick = (e) => { if (e.target === $('sources')) $('sources').close(); };   // 바깥을 누르면 닫기
 
-// ---------- 화면 전환: home(첫 질문), chat(대화), past(대화 기록) ----------
+// ---------- 화면 전환: home(첫 질문), chat(대화) ----------
 const find = (id) => chats.find((x) => x.id === id);
 function view(name) {
   finishReveal?.();
   if ($('side').matches(':popover-open')) $('side').hidePopover();   // 좁은 화면에서 열어 둔 메뉴 닫기
-  document.body.classList.remove('home', 'chat', 'past');
+  document.body.classList.remove('home', 'chat');
   document.body.classList.add(name);
-  $('title').textContent = find(current)?.title ?? '대화 기록';
+  $('title').textContent = find(current)?.title ?? '';
   $('toast').textContent = '';
   syncThread();
   sync();
@@ -106,7 +119,6 @@ function renderHistory() {
     <button type="button" data-id="${esc(c.id)}"><span>${esc(c.title)}</span><small>${ago(c.updated)}</small></button>
     <button type="button" class="del" data-del="${esc(c.id)}" aria-label="${esc(c.title)} 대화 삭제"><img src="assets/icon-x-white.svg" alt=""></button></li>`).join('')
     || '<li class="none">아직 대화가 없어요.</li>';
-  $('histPage').innerHTML = sorted.map((c) => `<li><button type="button" data-id="${esc(c.id)}">${esc(c.title)}</button></li>`).join('');
 }
 function remove(id) {
   const box = $('confirm');
@@ -128,7 +140,6 @@ document.addEventListener('click', (e) => {
   else if ('new' in b.dataset) newChat();
   else prepare(find(current)?.messages.at(-1), b);
 });
-$('openHistory').onclick = () => { renderHistory(); view('past'); };
 
 // ---------- 문서 작성 스레드: 화면은 thread.html이 그리고, 여기서는 자리만 연다 ----------
 const thread = $('thread');
@@ -196,8 +207,10 @@ const who = (ready) => `<div class="who"><img src="assets/mongddang.png" alt="">
 // 개인 정보는 채팅에서 묻지 않고, 내 조건으로 확인하고 싶을 때만 비서의 로그인·프로필로 보낸다
 const SECRETARY = { login: '비서에서 로그인하고 내 조건 확인하기', profile: '비서에서 내 정보 채우기' };
 const secretaryButton = (kind) => SECRETARY[kind] ? `<div class="act"><button type="button" data-act="secretary">${SECRETARY[kind]}</button></div>` : '';
-async function openSecretary() {
-  try { (await import('./open-secretary.js')).openSecretary(); }
+let secretaryUsed = false;
+async function openSecretary(profile = false) {
+  secretaryUsed = true;
+  try { const secretary = await import('./open-secretary.js'); await (profile ? secretary.openProfile() : secretary.openSecretary()); }
   catch (e) { console.error('비서를 열지 못함:', e); $('toast').textContent = '비서를 열지 못했어요. 새로고침한 뒤 다시 눌러 주세요.'; }
 }
 function addMine(text) {
@@ -308,7 +321,7 @@ function showReply(m, last) {
   const change = last && !busy && m.conditions?.length ? `<div class="change"><p>${m.conditions.map((key) => CONDITIONS[key][0].replace(/ \(.*/, '')).join(', ')}에 따라 결과가 달라질 수 있어요.</p><button type="button" data-act="conditions">${m.tried ? '또 다른 조건으로 확인하기' : '다른 조건으로 확인하기'}</button></div>` : '';
   const html = md(m.content, m.sources) + tried + secretaryButton(m.secretary) + sourceList(m.sources) + change;
   return addReply(html + examples + suggestion, {
-    sources: () => openSources(m), conditions: () => openConditions(find(current), m), examples: newChat, secretary: openSecretary,
+    sources: () => openSources(m), conditions: () => openConditions(find(current), m), examples: newChat, secretary: () => openSecretary(),
     follow0: () => send(next[0]), follow1: () => send(next[1]), prepare: (button) => prepare(m, button),
   }, toPrepare(m).length > 0);
 }
@@ -406,7 +419,10 @@ function openChat(id, reveal = false) {
       answer = showReply(m, i === c.messages.length - 1);
     }
   });
-  if (c.messages.at(-1)?.role === 'user') waiting === id ? showWaiting() : showFailure(c);
+  if (c.messages.at(-1)?.role === 'user') {
+    if (waiting !== id && !busy && canResume(c)) resume(c);
+    waiting === id ? showWaiting() : showFailure(c);
+  }
   renderHistory();
   view('chat');
   if (reveal && c.messages.at(-1)?.role === 'assistant') revealReply(answer);
@@ -416,11 +432,27 @@ function openChat(id, reveal = false) {
 function newChat() { current = null; $('log').replaceChildren(); renderHistory(); view('home'); loadQuestions(); $('q').focus(); }
 
 let waiting = null;   // 답을 기다리는 대화 id
-const showWaiting = () => addReply('<p class="finding" role="status">관련 공고를 찾고 있어요…</p><div class="wait" style="width:85%"></div><div class="wait" style="width:67%"></div><div class="wait" style="width:48%"></div>');
+let step = null;      // 서버가 마지막으로 알린 단계. 다른 대화를 보고 돌아와도 이어서 보여 준다
+// 서버(app/rag/schemas.py의 Step)가 실제로 그 일을 시작할 때 알린다. 다시 찾기와 고치기는 필요할 때만 온다
+const STEPS = {
+  understand: '질문을 이해하고 있어요…',
+  search: '관련 공고를 찾고 있어요…',
+  review: '찾은 공고가 질문에 맞는지 살펴보고 있어요…',
+  retry: '더 알맞은 공고를 다시 찾고 있어요…',
+  judge: '내 조건과 맞는지 확인하고 있어요…',
+  write: '답변을 쓰고 있어요…',
+  fix: '금액과 날짜를 공고와 맞춰 고치고 있어요…',
+};
+function showStep(name) {
+  step = name;
+  const line = $('log').querySelector('.finding');
+  if (line && STEPS[name] && line.textContent !== STEPS[name]) line.textContent = STEPS[name];
+}
+const showWaiting = () => addReply(`<p class="finding" role="status">${STEPS[step] ?? STEPS.understand}</p><div class="wait" style="width:85%"></div><div class="wait" style="width:67%"></div><div class="wait" style="width:48%"></div>`);
 
 // 동의는 사람마다 이 브라우저에만 남는다. 동의서 내용을 바꾸면 버전을 올려 다시 받는다
 // shortcut: 다른 기기에서는 다시 묻고 서버에 동의 기록이 없음, 실제로 공개하기 전에 DB에 남길 것
-const CONSENT = 'youth-ai-consent-v1';
+const CONSENT = 'youth-ai-consent-v2';
 const consents = () => JSON.parse(localStorage.getItem(CONSENT) || '{}');
 const agreements = ['use', 'abroad', 'sensitive'];
 
@@ -453,6 +485,74 @@ function askConsent(userId) {
     box.querySelector('.terms').scrollTop = 0;
   });
 }
+// 로그인은 다른 탭이나 비서에서 하므로, 이 화면으로 돌아올 때와 보내기 전에 주인을 다시 확인한다
+// 답: 보던 대화를 그대로 이어 가도 되는지. 차례로 확인해야 늦게 온 옛 답이 새 답을 덮지 않는다
+let checking = Promise.resolve();
+const checkOwner = () => (checking = checking.then(switchOwner, switchOwner));
+async function switchOwner() {
+  let next, me = null;
+  try {
+    const r = await fetch(SPRING + '/api/me', { credentials: 'include' });
+    if (!r.ok && r.status !== 401) throw new Error(r.status);
+    if (r.ok) me = await r.json();
+    next = me ? String(me.userId) : GUEST;
+  } catch (e) {
+    console.warn('로그인한 사람을 확인하지 못함:', e.message);
+    next = owner ?? GUEST;
+  }
+  if (me || next === GUEST) showMe(me);
+  if (next === owner) return true;
+  const before = owner, open = find(current);
+  $('openConsent').hidden = !consents()[next];
+  // 로그인 전 대화는 누가 물었는지 알 수 없어 계정으로 옮기지 않는다. 옮기면 남의 대화가 보이는 것과 같다
+  owner = next; chats = load(next);
+  ownerNews.postMessage(next);
+  if (before === null) { renderHistory(); return true; }
+  if (before !== GUEST) {
+    // 앞사람의 정보가 남은 창과 쓰던 글까지 치운다
+    document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+    if (!thread.inert) closeThread();
+    frame.src = 'about:blank';
+    trying.clear();
+    $('q').value = '';
+  }
+  newChat();
+  if (before === GUEST) {
+    if (open) $('toast').textContent = '로그인해서 새 대화를 열었어요. 로그인 전 대화는 로그아웃하면 볼 수 있어요.';
+    return !open;
+  }
+  // 비서는 연 뒤로 앞사람의 대화와 프로필을 들고 있는데 비울 방법이 없어 화면을 새로 연다
+  if (secretaryUsed) location.reload();
+  $('toast').textContent = next === GUEST ? '로그아웃되어 대화를 닫았어요. 다시 로그인하면 볼 수 있어요.' : '로그인한 계정이 바뀌어 새 대화를 열었어요.';
+  return false;
+}
+window.addEventListener('focus', checkOwner);
+// 옆에 띄워 둔 다른 채팅 탭에도 앞사람의 대화가 남지 않게, 한 탭이 알아채면 모두 다시 확인한다
+const ownerNews = new BroadcastChannel('youth-ai-owner');
+ownerNews.onmessage = ({ data }) => { if (data !== owner) checkOwner(); };
+window.addEventListener('secretaryclose', () => { checkOwner(); if (document.body.classList.contains('home')) loadQuestions(); });   // 비서에서 프로필을 고쳤을 수 있다
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkOwner(); });
+// 왼쪽 메뉴 아래의 내 이름과 나이. 로그인 전이면 로그인 버튼
+async function showMe(me) {
+  $('login').hidden = Boolean(me);
+  $('me').hidden = !me;
+  if (!me) return;
+  const [name, detail] = $('me').querySelectorAll('b, small');
+  const fill = (text) => { detail.textContent = text; $('me').setAttribute('aria-label', `${me.nickname}, ${text}, 비서에서 내 정보 열기`); };
+  $('me').querySelector('i').textContent = [...me.nickname][0];
+  if (name.textContent !== me.nickname) { name.textContent = me.nickname; fill('내 정보 보기'); }
+  try {
+    const r = await fetch(SPRING + '/api/me/profile', { credentials: 'include' });
+    if (!r.ok) throw new Error(r.status);
+    const { birthDate } = await r.json();
+    // 그사이 계정이 바뀌었으면 앞사람의 나이를 적지 않는다
+    if (name.textContent === me.nickname && owner === String(me.userId)) fill(birthDate ? `${ageOf(birthDate)}세` : '내 정보 채우기');
+  } catch (e) { console.warn('나이를 읽지 못함:', e.message); }
+}
+$('me').onclick = () => {
+  if ($('side').matches(':popover-open')) $('side').hidePopover();   // 메뉴가 비서를 가리지 않게
+  openSecretary(true);
+};
 async function whoami() {
   const r = await fetch(SPRING + '/api/me', { credentials: 'include' });
   if (!r.ok) throw new Error('로그인한 사람을 확인하지 못함: ' + r.status);
@@ -466,7 +566,8 @@ $('openConsent').addEventListener('click', async () => {
 const NO_PROFILE = '내 정보를 불러오지 못해 일반 안내로 답했어요.';
 
 // 로그인했는지 먼저 물어본다. 이때 Spring이 준 쿠키(CSRF)가 있어야 다음 POST가 통과한다
-async function ask(messages, changed) {
+// keep: 끊겼을 때 답을 다시 찾는 데 필요한 것을 질문에 적어 둔다
+async function ask(messages, changed, keep) {
   let me = null;
   try { me = await fetch(SPRING + '/api/me/profile', { credentials: 'include' }); }
   catch (e) { console.warn('Spring에 연결하지 못함:', e.message); }   // 꺼져 있어도 일반 안내는 받을 수 있게
@@ -480,7 +581,8 @@ async function ask(messages, changed) {
   const headers = { 'Content-Type': 'application/json' };
   // 동의하지 않았으면 로그인 전과 같은 길로 보낸다. 내 정보로 만든 앞 답에도 나이 같은 정보가 있어 공고 이름만 남긴다
   const personal = choice.profile;
-  const body = { messages: messages.map(({ role, content, sources, mine }) => ({ role, content: (mine && !personal ? '앞에서 안내한 답' : content) + sourceNames({ sources }) })) };
+  const id = [...crypto.getRandomValues(new Uint8Array(16))].map((n) => n.toString(16).padStart(2, '0')).join('');
+  const body = { id, messages: messages.map(({ role, content, sources, mine }) => ({ role, content: (mine && !personal ? '앞에서 안내한 답' : content) + sourceNames({ sources }) })) };
   if (personal) headers['X-XSRF-TOKEN'] = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/)?.[1] ?? '';
   if (personal) {
     const saved = await me.json(), profile = { ...saved }, household = {};
@@ -491,18 +593,70 @@ async function ask(messages, changed) {
     if (hidden) profile.specialConditions = null;
     if (changed || hidden) Object.assign(body, { profile, household });
   }
+  const sent = { id, personal, guest, offline: !me?.ok && !guest, tried: Boolean(personal && changed), at: Date.now() };
+  keep(sent);
   const r = await fetch((personal ? SPRING : '') + '/api/chat', {
     method: 'POST', headers, credentials: personal ? 'include' : 'same-origin', body: JSON.stringify(body),
   });
-  const data = await r.json();
-  if (!r.ok) throw new Error(data.error || data.message || r.statusText);
-  // 401은 로그인하지 않은 것이라 정상이다. 내 조건을 묻는 질문일 때만 비서로 가는 버튼을 보여 준다
-  if (!me?.ok && !guest) data.reply += '\n\n' + NO_PROFILE;
-  if (data.personal) data.secretary = personal ? 'profile' : guest ? 'login' : undefined;
-  data.tried = Boolean(personal && changed);
-  data.mine = personal;
-  return data;
+  return settle(await receive(r, sent), sent);
 }
+
+// 답에 화면이 아는 사정을 덧붙인다. 401은 로그인하지 않은 것이라 정상이다. 내 조건을 묻는 질문일 때만 비서로 가는 버튼을 보여 준다
+function settle(data, { personal, guest, offline, tried }) {
+  if (offline) data.reply += '\n\n' + NO_PROFILE;
+  if (data.personal) data.secretary = personal ? 'profile' : guest ? 'login' : undefined;
+  return { ...data, tried, mine: personal };
+}
+
+// 진행 단계(step)를 보여 주며 답(result)을 기다린다. 오류면 서버의 안내로 예외를 낸다
+async function receive(r, sent) {
+  if (!r.headers.get('content-type')?.includes('text/event-stream')) {
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || data.message || data.detail?.message || r.statusText);
+    return data;
+  }
+  const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
+  for (let rest = ''; ;) {
+    let part;
+    try { part = await reader.read(); } catch (e) { console.warn('답을 받다가 끊김:', e.message); return lastNews(sent); }
+    if (part.done) return lastNews(sent);
+    const blocks = (rest + part.value).split('\n\n');
+    rest = blocks.pop();
+    for (const block of blocks) {
+      const [, event, data] = block.match(/^event: (\w+)\ndata: (.*)$/);
+      const answer = take({ event, data: JSON.parse(data) });
+      if (answer) return answer;
+    }
+  }
+}
+function take({ event, data }) {
+  if (event === 'result') return data;
+  if (event === 'error') throw new Error(data.message);
+  showStep(data.step);
+}
+
+// 서버는 연결이 끊겨도 답을 끝까지 만들어 10분 동안 보관한다(app/routes/progress.py). 그 마지막 소식을 물어보며 기다린다
+const KEEP_MS = 10 * 60 * 1000;
+const ASK_AGAIN_MS = 2000;
+const GIVE_UP_MS = 60 * 1000;   // 이만큼 새 소식이 없으면 서버가 멈춘 것으로 본다
+async function lastNews({ id, personal }) {
+  let seen = '', since = Date.now();
+  while (Date.now() - since < GIVE_UP_MS) {
+    let r = null;
+    try { r = await fetch((personal ? SPRING : '') + '/api/chat/answers/' + id, { credentials: personal ? 'include' : 'same-origin' }); }
+    catch (e) { console.warn('아직 다시 연결하지 못함:', e.message); }
+    if (r) {
+      if (!r.ok) throw new Error('보관한 답이 없음: ' + r.status);
+      const news = await r.json(), answer = take(news);
+      if (answer) return answer;
+      if (news.data.step !== seen) { seen = news.data.step; since = Date.now(); }
+    }
+    await new Promise((next) => setTimeout(next, ASK_AGAIN_MS));
+  }
+  throw new Error('답을 다시 불러오지 못함');
+}
+const canResume = (c) => Date.now() - (c.messages.at(-1).sent?.at ?? 0) < KEEP_MS;
+const resume = (c) => { const { sent } = c.messages.at(-1); return deliver(c, () => lastNews(sent).then((data) => settle(data, sent))); };
 
 // 답이 공고 이름을 줄여 말해도 "이 공고들"이 무엇인지 서버가 알 수 있게 출처 이름을 붙인다. 서버(app/rag/answer.py)가 답할 때는 뗀다
 const sourceNames = (m) => m.sources?.length ? `\n\n[출처] ${m.sources.map((s) => s.title).join(' / ')}` : '';
@@ -511,6 +665,10 @@ const sourceNames = (m) => m.sources?.length ? `\n\n[출처] ${m.sources.map((s)
 async function send(text, until) {
   text = text.trim();
   if (!text || busy) return;
+  busy = true; sync();
+  const same = await checkOwner();
+  busy = false;
+  if (!same) { $('q').value = text; sync(); return; }   // 앞사람의 대화에 이어 묻지 않게, 보낼지 다시 정하게 한다
   let c = find(current);
   if (!c) {
     c = { id: Date.now().toString(36), title: text.slice(0, 30), updated: Date.now(), messages: [] };
@@ -521,18 +679,29 @@ async function send(text, until) {
   c.messages.push({ role: 'user', content: text });
   c.updated = Date.now(); save();
   $('q').value = '';
-  busy = true; waiting = c.id;
-  openChat(c.id);
+  const question = c.messages.at(-1);
   // 바꾼 조건이 맞으면 서버는 더 바꿀 것이 없다고 보지만, 견줘 보는 중이므로 앞에서 고르던 조건을 이어서 보여 준다
   const before = until === undefined ? [] : c.messages.findLast((m) => m.role === 'assistant')?.conditions ?? [];
+  const keep = (sent) => { question.sent = { ...sent, before }; save(); };
+  // 최근 20개만 문맥으로. 화면용 안내는 뺀다
+  const working = deliver(c, () => ask([...c.messages.slice(0, until ?? -1), c.messages.at(-1)].slice(-20).map((m) => ({ role: m.role, content: m.content.replace(NO_PROFILE, ''), sources: m.sources, mine: m.mine })), trying.get(c.id), keep));
+  openChat(c.id);
+  await working;
+}
+
+// 답을 받아 대화에 넣는다
+async function deliver(c, work) {
+  const who = owner, question = c.messages.at(-1);
+  busy = true; waiting = c.id; step = null;
   try {
-    // 최근 20개만 문맥으로. 화면용 안내는 뺀다
-    const data = await ask([...c.messages.slice(0, until ?? -1), c.messages.at(-1)].slice(-20).map((m) => ({ role: m.role, content: m.content.replace(NO_PROFILE, ''), sources: m.sources, mine: m.mine })), trying.get(c.id));
+    const data = await work(), before = question.sent.before;
     c.messages.push({ role: 'assistant', content: data.reply, sources: data.sources, secretary: data.secretary, more: data.more, follow: data.follow, conditions: Object.keys(CONDITIONS).filter((key) => before.includes(key) || data.conditions?.includes(key)), tried: data.tried, mine: data.mine, day: dayKey() });
-    c.updated = Date.now(); save();
+    c.updated = Date.now();
   } catch (e) {
     console.error('답변 실패:', e.message);
   } finally {
+    delete question.sent;   // 실패한 질문은 다시 시도할 때 새로 보낸다
+    saveFor(who, c);
     busy = false; waiting = null;
     // 기다리는 동안 다른 대화를 열었으면 그 화면을 바꾸지 않는다
     if (current === c.id && document.body.classList.contains('chat')) {
@@ -567,44 +736,39 @@ $('q').addEventListener('keydown', (e) => {   // Enter 보내기, Shift+Enter �
 $('form').onsubmit = (e) => { e.preventDefault(); send($('q').value); };
 
 // ---------- 첫 화면 질문 ----------
-// 로그인 전에는 누구인지 묻지 않고 나이대만 고르게 한다
-const AGE_QUESTIONS = {
-  20: [['자격증', '자격증 시험 응시료 지원받을 수 있어?'], ['취업', '취업 준비할 때 들을 수 있는 교육 있어?'], ['저축', '청년 청약통장은 어떤 혜택이 있어?']],
-  30: [['주거', '청년이 신청할 수 있는 공공임대 있어?'], ['전세', '전세보증보험 보증료 지원받을 수 있어?'], ['육아', '아기를 키우면 매달 받는 지원금 있어?']],
-};
-const AGE_BASIS = { 20: '19~29세', 30: '30~34세' };   // 자료가 나이를 나눈 구간
-const SHOWN_QUESTIONS = 3;
-function showQuestions(questions) {
+const QUESTIONS = [['취업', '취업 준비할 때 들을 수 있는 교육 있어?'], ['주거', '청년이 신청할 수 있는 공공임대 있어?'], ['저축', '청년 청약통장은 어떤 혜택이 있어?']];
+function showQuestions(title, questions) {
+  $('exTitle').textContent = title;
   $('qs').innerHTML = questions.map(([label, text]) => `<button type="button"><b>${esc(label)}</b><span>${esc(text)}</span></button>`).join('');
   $('qs').querySelectorAll('button').forEach((b) => (b.onclick = () => send(b.querySelector('span').textContent)));
 }
-function showAge(age) {
-  $('ages').hidden = false;
-  $('ages').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.age === String(age)));
-  $('exTitle').textContent = `${age}대라면 이런 질문은 어때요?`;
-  $('basis').innerHTML = `국민권익위원회가 분석한 청년 민원 41만여 건(2025년 7월~2026년 6월)에서 ${AGE_BASIS[age]}가 많이 낸 분야를 참고했어요. <a href="https://www.korea.kr/briefing/pressReleaseView.do?newsId=156772695" target="_blank" rel="noopener">자료 보기</a>`;
-  showQuestions(AGE_QUESTIONS[age]);
+function showCommon() {
+  showQuestions('이런 질문은 어때요?', QUESTIONS);
+  $('basis').innerHTML = '국민권익위원회가 분석한 청년 민원 41만여 건(2025년 7월~2026년 6월)에서 20대와 30대가 많이 낸 분야를 참고했어요. <a href="https://www.korea.kr/briefing/pressReleaseView.do?newsId=156772695" target="_blank" rel="noopener">자료 보기</a>';
 }
-$('ages').onclick = (e) => { if (e.target.dataset.age) showAge(e.target.dataset.age); };
 
-// 로그인했으면 내 조건으로 고른 질문으로 바꾼다. 로그인하지 않았거나 Spring이 꺼져 있으면 나이대 질문을 그대로 둔다
+// 로그인했으면 내 조건으로 고른 질문으로 바꾼다. 로그인하지 않았거나 Spring이 꺼져 있으면 누구에게나 맞는 질문을 둔다
+let loading = 0;
 async function loadQuestions() {
-  showAge(20);
+  const turn = ++loading;
+  showCommon();
+  $('toLogin').hidden = $('toProfile').hidden = true;
   let mine;
   try {
     const r = await fetch(SPRING + '/api/chat/starters', { credentials: 'include' });
-    if (!r.ok) { if (r.status !== 401) console.warn('내 조건에 맞는 질문을 받지 못함:', r.status); return; }
-    mine = await r.json();
+    if (turn !== loading) return;   // 그사이 계정이 바뀌었으면 앞사람의 질문을 보여 주지 않는다
+    if (!r.ok) { $('toLogin').hidden = r.status !== 401; if (r.status !== 401) console.warn('내 조건에 맞는 질문을 받지 못함:', r.status); return; }
+    mine = (await r.json()).questions.map((q) => [q.label, q.question]);
     $('openConsent').hidden = !consents()[await whoami()];
   } catch (e) { console.warn('내 조건에 맞는 질문을 받지 못함:', e.message); return; }
-  const age = mine.thirties ? 30 : 20, questions = mine.questions.map((q) => [q.label, q.question]);
-  if (!questions.length) { showAge(age); return; }
-  const rest = AGE_QUESTIONS[age].filter(([, text]) => !questions.some(([, mineText]) => mineText === text)).slice(0, SHOWN_QUESTIONS - questions.length);
-  $('ages').hidden = true;
-  $('exTitle').textContent = '이런 질문은 어때요?';
-  // 다른 조건이 더 있을 수 있어 "받을 수 있다"고 말하지 않는다. 채워 넣은 질문이 섞이면 모두 내 조건으로 고른 것이 아니다
-  $('basis').textContent = `비서에 저장한 내 조건과 어긋나지 않는 정책에서 ${rest.length ? questions.length + '개를 ' : ''}골랐어요.`;
-  showQuestions([...questions, ...rest]);
+  if (turn !== loading) return;
+  if (!mine.length) { $('toProfile').hidden = false; return; }
+  // 다른 조건이 더 있을 수 있어 "받을 수 있다"고 말하지 않는다. 채워 넣은 질문이 섞이면 맞춤이라고 부르지 않는다
+  const rest = QUESTIONS.filter(([, text]) => !mine.some(([, mineText]) => mineText === text)).slice(0, QUESTIONS.length - mine.length);
+  showQuestions(rest.length ? '이런 질문은 어때요?' : '내 맞춤 추천 질문', [...mine, ...rest]);
+  $('basis').textContent = `비서에 저장한 내 조건과 어긋나지 않는 정책에서 ${rest.length ? mine.length + '개를 ' : ''}골랐어요.`;
 }
+$('toProfile').onclick = () => openSecretary(true);
 
 newChat();
+checkOwner();

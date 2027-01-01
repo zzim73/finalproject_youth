@@ -15,8 +15,8 @@ img { flex: none; }
 [hidden] { display: none !important; }
 
 /* 왼쪽 메뉴: popover라 넓은 화면에서도 늘 보이도록 브라우저 기본 모양을 지운다 */
-.side { position: static; display: flex; flex-direction: column; flex: none; width: 276px; height: 100%; padding: 29px 14px 67px; border: 0; background: #284bcc; color: #fff; }
-.brand { display: flex; align-items: center; gap: 11px; padding-left: 10px; font-size: 23px; font-weight: 700; }
+.side { position: static; display: flex; flex-direction: column; flex: none; width: 276px; height: 100%; padding: 14px 14px 22px; border: 0; background: #284bcc; color: #fff; }
+.brand { display: flex; align-items: center; gap: 11px; margin-top: 14px; padding-left: 10px; font-size: 23px; font-weight: 700; }
 .brand img { width: 40px; border-radius: 50%; }
 .new { display: flex; flex: none; align-items: center; gap: 12px; height: 51px; margin: 33px 6px 0; padding-left: 16px; border-radius: 12px; background: #fff; color: var(--blue); font-size: 16px; font-weight: 700; }
 .new:hover { background: var(--tint); }
@@ -33,7 +33,16 @@ img { flex: none; }
 .side li.on .del, .side li:hover .del, .side li .del:focus-visible { opacity: 1; }
 .side li.none { padding: 0 13px; color: #d5deff; font-size: 14px; }
 .side > p { padding: 12px 12px 0; color: #e2e9ff; font-size: 14px; line-height: 22px; }
-.back { display: flex; align-items: center; gap: 12px; margin: 19px 10px 0; padding: 11px 0 0 1px; border-top: 1px solid #5977dc; font-size: 15px; font-weight: 600; }
+.back { display: flex; flex: none; align-items: center; align-self: start; gap: 8px; min-height: 44px; padding: 0 12px 0 10px; border-radius: 10px; color: #e2e9ff; font-size: 14px; font-weight: 600; }
+.back:hover, .me:hover { background: #3355d0; }
+/* 내 정보(로그인 전에는 로그인). 소득 같은 정보는 옆 사람이 볼 수 있어 적지 않는다 */
+.me { display: flex; flex: none; align-items: center; gap: 11px; min-height: 60px; margin-top: 12px; padding: 8px 12px; border-radius: 12px; text-align: left; }
+.me i { display: grid; flex: none; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: #fff; color: var(--blue); font-size: 16px; font-style: normal; font-weight: 700; }
+.me span { flex: 1; min-width: 0; }
+.me :is(b, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.me b { font-size: 15px; font-weight: 700; }
+.me small { margin-top: 3px; color: #d5deff; font-size: 13px; }
+.me::after { content: ''; flex: none; width: 19px; height: 19px; background: currentColor; mask: url(assets/icon-chevron.svg) center / contain no-repeat; }
 
 /* 오른쪽 */
 #main { display: flex; flex: 1; flex-direction: column; min-width: 0; height: 100%; }
@@ -41,7 +50,6 @@ img { flex: none; }
 .top { display: flex; flex: none; align-items: center; gap: 27px; height: 82px; padding: 0 65px 0 38px; border-bottom: 1px solid var(--line); }
 .top h1 { flex: 1; overflow: hidden; font-size: 18px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .open-thread { display: flex; flex: none; align-items: center; gap: 10px; height: 46px; padding: 0 23px 0 14px; border-radius: 12px; background: var(--tint); color: var(--blue); font-size: 15px; font-weight: 600; }
-.open-history { flex: none; height: 44px; color: var(--sub); font-size: 15px; font-weight: 600; }
 .top-m { display: none; }
 
 .hero { padding-top: clamp(36px, 100dvh - 764px, 136px); text-align: center; }
@@ -63,15 +71,13 @@ img { flex: none; }
 .open-thread:disabled { background: #f1f4fa; color: var(--sub); cursor: default; }
 .open-thread:disabled img { filter: grayscale(1); opacity: .6; }
 .open-thread:not(:disabled):hover, .follow:hover { background-color: #e3ebff; }
-.open-history:hover { color: var(--blue); }
 #send:not(:disabled):hover { background-color: #2045c9; }
 
 .examples { padding-top: 47px; }
-.age { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px; margin-bottom: 14px; }
+.for-me { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px; margin-bottom: 14px; }
 .examples h2 { font-size: 17px; font-weight: 700; }
-#ages { display: flex; flex: none; gap: 8px; }
-#ages button { height: 44px; padding: 0 20px; border: 1px solid var(--line); border-radius: 22px; color: var(--sub); font-size: 15px; font-weight: 600; }
-#ages button[aria-pressed=true] { border-color: var(--blue); background: var(--blue); color: #fff; }
+.for-me :is(a, button) { display: flex; flex: none; align-items: center; min-height: 44px; color: var(--blue); font-size: 15px; font-weight: 600; }
+.for-me :is(a, button):hover { text-decoration: underline; text-underline-offset: 3px; }
 .basis { margin-top: 14px; color: var(--sub); font-size: 13px; line-height: 20px; }
 .basis a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .qs button { display: flex; align-items: center; width: 100%; height: 60px; padding: 0 28px 0 1px; border-top: 1px solid var(--line); background: url(assets/icon-chevron.svg) right 2px center no-repeat; text-align: left; font-size: 17px; font-weight: 500; }
@@ -82,8 +88,7 @@ img { flex: none; }
 
 /* 화면 셋(첫 질문·대화·대화 기록) 가운데 하나만 보인다 */
 .home #main { overflow-y: auto; }
-.home .top, .home .log, .home .history, .chat .hero, .chat .examples, .chat .history { display: none; }
-.past :is(.hero, .log, .ask, .examples, .notice, .open-thread) { display: none; }
+.home .top, .home .log, .chat .hero, .chat .examples { display: none; }
 .home .notice { margin-top: auto; }
 
 .log { flex: 1; min-height: 0; overflow-y: auto; padding: 43px 0 30px; }
@@ -92,7 +97,7 @@ img { flex: none; }
 .who { display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 700; line-height: 1.2; }
 .who > img { width: 36px; border-radius: 50%; }
 .who .open-thread { display: none; }
-.reply h2, .history h1 { margin: 19px 0 18px; font-size: 26px; font-weight: 700; line-height: 1.25; }
+.reply h2 { margin: 19px 0 18px; font-size: 26px; font-weight: 700; line-height: 1.25; }
 .who + p { margin-top: 19px; }
 .reply p + p, .reply :is(ul, ol) + p, .reply p + :is(ul, ol) { margin-top: 10px; }
 .reply :is(ul, ol) { padding-left: 22px; }
@@ -149,13 +154,6 @@ a.source:hover, button.source:hover { background: var(--tint); }
 .change p { margin-bottom: 10px; color: var(--sub); font-size: 15px; line-height: 23px; }
 .act button, .change button, .confirm button { height: 50px; padding: 0 36px; border: 1px solid var(--line); border-radius: 10px; background: #fff; font-size: 15px; font-weight: 600; line-height: 1; }
 .act .main { border-color: var(--blue); background: var(--blue); color: #fff; }
-
-.history { flex: 1; padding: 83px 0 40px; overflow-y: auto; }
-.history h1 { margin: 28px 0 56px; font-size: 27px; }
-.history .text { height: 44px; color: var(--blue); font-size: 15px; font-weight: 600; }
-.history ul { margin-top: 48px; }
-.history li button { display: block; width: 100%; height: 64px; margin-bottom: 4px; padding: 0 50px 0 18px; overflow: hidden; border-radius: 10px; background: var(--soft) url(assets/icon-chevron-list.svg) right 22px center no-repeat; font-size: 17px; font-weight: 500; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
-.history li button:hover { background-color: var(--tint); }
 
 /* 열 때만 패널이 왼쪽으로 살짝 넘어갔다 돌아온다. 채팅 폭과 닫기에는 반동이 없다. */
 :root {
@@ -260,7 +258,6 @@ dialog::backdrop { background: #14213b42; }
   .home .ask textarea { font-size: 16px; }
   .reply .quiet { font-size: 14px; }
   .act button, .change button { padding-inline: 20px; }
-  .history { padding-top: 40px; }
   /* 출처는 아래에서 올라온다 */
   .sources { inset: auto 0 0; width: 100%; height: auto; min-height: 398px; max-height: 85dvh; padding: 32px 24px; border-radius: 20px 20px 0 0; }
   .sources[open] { animation-name: up; }

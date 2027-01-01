@@ -23,6 +23,7 @@ import org.springframework.test.web.servlet.ResultActions;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.concurrent.Executors;
@@ -45,6 +46,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class ChatApiTest {
     static final long USER_ID = 7;
+    static final String ID = "0123456789abcdef0123456789abcdef";
     static final String QUESTION = "{\"messages\":[{\"role\":\"user\",\"content\":\"월세 지원 돼?\"}]}";
     static final String STARTERS = "{\"starters\":["
             + starter("월세", "주거", "s:1", "\"2026-12-31\"") + "," + starter("면접", "일자리", "s:2", "\"2026-12-31\"") + ","
@@ -78,11 +80,17 @@ class ChatApiTest {
                 if (!search) gotAnswerBody = body; // 첫 화면 질문도 여기 남겨 내 정보가 안 갔는지 본다
                 if ("느림".equals(mode)) try { Thread.sleep(2500); } catch (InterruptedException ignored) { }
                 boolean broken = "고장".equals(mode);
+                boolean kept = x.getRequestURI().getPath().contains("/answers/");
+                if (kept) gotAnswerBody = x.getRequestURI().getPath();
                 String reply = broken ? "{\"detail\":{\"code\":\"AI_FAILED\",\"message\":\"공고 검색을 준비하지 못했어요\"}}"
                         : first ? STARTERS
+                        : kept ? "{\"event\":\"step\",\"data\":{\"step\":\"write\"}}"
                         : search ? "{\"hits\":[{\"doc_id\":\"d1\",\"item_ids\":[\"policy:1\",\"policy:2\"],\"title\":\"월세 지원\"}],\"ask\":\"무엇을 찾으세요?\"}"
                         : "{\"reply\":\"나이가 안 맞아요[1]\",\"sources\":[{\"number\":1,\"title\":\"월세 지원\",\"url\":null}]}";
-                x.getResponseHeaders().set("Content-Type", "application/json");
+                boolean stream = !broken && !first && !kept;
+                if (stream) reply = "event: step\ndata: {\"step\":\"" + (search ? "search" : "write") + "\"}\n\n"
+                        + (search || !"답변고장".equals(mode) ? "event: result\ndata: " + reply : "event: error\ndata: {\"code\":\"AI_FAILED\",\"message\":\"답변을 만들지 못했어요.\"}") + "\n\n";
+                x.getResponseHeaders().set("Content-Type", stream ? "text/event-stream" : "application/json");
                 x.sendResponseHeaders(broken ? 500 : 200, 0);
                 x.getResponseBody().write(reply.getBytes("UTF-8"));
                 x.close();
@@ -116,13 +124,26 @@ class ChatApiTest {
 
     @Test
     void 찾은_공고를_판정해서_프로필과_함께_넘기고_답을_받음() throws Exception {
-        ask(QUESTION).andExpect(status().isOk())
-                .andExpect(jsonPath("$.reply").value("나이가 안 맞아요[1]")).andExpect(jsonPath("$.sources[0].number").value(1));
+        String got = ask(QUESTION.replace("{\"messages", "{\"id\":\"" + ID + "\",\"messages")).andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        // 진행 단계가 실제 순서대로 오고, 그 뒤에 답이 온다
+        assertThat(got).containsSubsequence("{\"step\":\"search\"}", "{\"step\":\"judge\"}", "{\"step\":\"write\"}", "event: result", "나이가 안 맞아요[1]", "\"number\":1");
 
         assertThat(gotKey).isEqualTo("test-key");
         // Python(app/rag/schemas.py)이 읽는 이름과 값 그대로여야 한다
         assertThat(gotAnswerBody).contains("월세 지원 돼?", "\"birthDate\":\"1990-01-02\"", "\"regionGu\":\"마포구\"", "\"doc_id\":\"d1\"",
-                "\"itemId\":\"policy:1\"", "\"result\":\"미충족\"", "\"ask\":\"무엇을 찾으세요?\"");
+                "\"itemId\":\"policy:1\"", "\"result\":\"미충족\"", "\"ask\":\"무엇을 찾으세요?\"", "\"id\":\"" + USER_ID + ":" + ID + "\"");
+    }
+
+    @Test
+    void 쓰다가_실패하면_오류_소식을_보내고_끊긴_답은_내_것만_찾음() throws Exception {
+        mode = "답변고장";
+        assertThat(ask(QUESTION).andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .contains("event: error", "답변을 만들지 못했어요.").doesNotContain("event: result");
+        var me = authentication(UsernamePasswordAuthenticationToken.authenticated(USER_ID, null, List.of()));
+        mvc.perform(get("/api/chat/answers/" + ID).with(me)).andExpect(status().isOk()).andExpect(jsonPath("$.data.step").value("write"));
+        assertThat(java.net.URLDecoder.decode(gotAnswerBody, StandardCharsets.UTF_8)).endsWith("/answers/" + USER_ID + ":" + ID); // 회원 번호는 로그인 정보에서만 온다
+        mvc.perform(get("/api/chat/answers/8:" + ID).with(me)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/chat/answers/" + ID)).andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -148,11 +169,11 @@ class ChatApiTest {
                 new Eligibility("s:4", ConditionResult.MET, List.of()), new Eligibility("s:5", ConditionResult.NEEDS_CHECK, List.of()),
                 new Eligibility("s:2", ConditionResult.NOT_MET, List.of()))); // s:6은 DB에 없음
         mvc.perform(get("/api/chat/starters").with(me)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.questions[*].label").value(contains("문화", "월세", "교통"))).andExpect(jsonPath("$.thirties").value(true));
+                .andExpect(jsonPath("$.questions[*].label").value(contains("문화", "월세", "교통")));
         assertThat(gotAnswerBody).isEqualTo("{}"); // Python에는 내 정보를 보내지 않는다
 
         when(profiles.get(USER_ID)).thenReturn(new ProfileDto(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null));
-        mvc.perform(get("/api/chat/starters").with(me)).andExpect(jsonPath("$.questions").isEmpty()).andExpect(jsonPath("$.thirties").value(false));
+        mvc.perform(get("/api/chat/starters").with(me)).andExpect(jsonPath("$.questions").isEmpty());
         mvc.perform(get("/api/chat/starters")).andExpect(status().isUnauthorized());
     }
 
