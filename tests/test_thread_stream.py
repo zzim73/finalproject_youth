@@ -242,6 +242,16 @@ class ThreadSseRouteTest(unittest.TestCase):
         self.assertEqual(events[-1][0], "result")
         self.assertEqual(events[-1][1]["sections"][0]["text"], "고친 초안")
 
+    def test_초안_SSE는_다시_쓰는_칸의_글자만_보낸다(self):
+        body = dict(notice=NOTICE, fields=[field("f1"), field("f2")], answers=[dict(fieldId=i, question="이유는?", answer="월세") for i in ("f1", "f2")], asked=True)
+        streams = [fake_stream(text(f1="사유", f2="계획")), fake_stream(text(f1="바뀐 사유", f2="고친 계획"))]
+        with patch.object(llm, "ask_stream", side_effect=streams), \
+                patch.object(llm, "ask", side_effect=[(checked(f1=[], f2=["문제"]), USAGE), (checked(f2=[]), USAGE)]):
+            events = parse_sse(self.web.post("/internal/ai/drafts/stream", json=body, headers=KEY).text)
+        again = [d for n, d in events if n == "draft.delta" and d["pass"] == 2]
+        self.assertEqual(({d["fieldId"] for d in again}, "".join(d["text"] for d in again)), ({"f2"}, "고친 계획"))
+        self.assertEqual([s["text"] for s in events[-1][1]["sections"]], ["사유", "고친 계획"])
+
     def test_초안_SSE는_LangGraph를_지나고_일반_응답과_결과가_같다(self):
         body = dict(notice=NOTICE, fields=[field("f1")], answers=[dict(fieldId="f1", question="이유는?", answer="월세")], asked=True)
         first, second = text(f1="첫 초안"), text(f1="고친 초안")
