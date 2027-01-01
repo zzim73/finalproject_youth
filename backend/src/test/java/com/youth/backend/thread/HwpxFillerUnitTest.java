@@ -113,6 +113,34 @@ class HwpxFillerUnitTest {
     }
 
     @Test
+    void 줄_간격이_글자보다_좁게_고정된_칸만_넓힌다() throws Exception {
+        Path form = folder.resolve("1.hwpx");
+        String pr = "<hh:paraPr id=\"%s\"><hh:lineSpacing type=\"%s\" value=\"%s\"/></hh:paraPr>";
+        String header = HEADER.replace("</hh:head>", "<hh:paraProperties itemCnt=\"2\">" + pr.formatted(7, "FIXED", 416) + pr.formatted(8, "FIXED", 1800) + "</hh:paraProperties></hh:head>");
+        for (var c : List.of(Map.entry("7", "9"), Map.entry("8", "8"))) { // 글자는 11pt. 4pt로 고정된 칸만 새 모양(9)을 쓴다
+            String section = GUIDE.replace("<hp:p><hp:run charPrIDRef=\"1\"><hp:t>자유롭게", "<hp:p paraPrIDRef=\"" + c.getKey() + "\"><hp:run charPrIDRef=\"1\"><hp:t>자유롭게");
+            zip(form, section, header);
+            var files = read(HwpxFiller.fill(form, List.of(new Write(0, 2, null, null, "여러 줄이 되는 초안", WAS))).file());
+            assertThat(files.get("Contents/section0.xml")).contains("<hp:p paraPrIDRef=\"" + c.getValue() + "\"><hp:run charPrIDRef=\"2\"><hp:t>여러 줄이 되는 초안");
+            assertThat(files.get("Contents/header.xml")).contains(pr.formatted(7, "FIXED", 416), pr.formatted(8, "FIXED", 1800)); // 원래 모양은 그대로다
+            assertThat(files.get("Contents/header.xml").contains(pr.formatted(9, "PERCENT", 160))).isEqualTo(c.getKey().equals("7"));
+        }
+    }
+
+    @Test
+    void 쓰지_않은_안내_글도_줄이_겹치는_두_줄이면_넓힌다() throws Exception {
+        Path form = folder.resolve("1.hwpx");
+        String header = HEADER.replace("</hh:head>", "<hh:paraProperties itemCnt=\"1\"><hh:paraPr id=\"7\"><hh:lineSpacing type=\"FIXED\" value=\"416\"/></hh:paraPr></hh:paraProperties></hh:head>");
+        String line = "<hp:p paraPrIDRef=\"%s\"><hp:run charPrIDRef=\"1\"><hp:t>%s</hp:t></hp:run>%s</hp:p>", one = "<hp:lineseg/>", array = "<hp:linesegarray>%s</hp:linesegarray>";
+        String two = line.formatted(7, "두 줄짜리 안내", array.formatted(one + one)), single = line.formatted(7, "한 줄", array.formatted(one));
+        String section = GUIDE.replace("</hs:sec>", two + single + "</hs:sec>");
+        zip(form, section, header);
+        var files = read(HwpxFiller.fill(form, List.of(new Write(0, 5, 5, 10, "김가상"))).file());
+        assertThat(files.get("Contents/section0.xml")).contains(line.formatted(8, "두 줄짜리 안내", ""), single, "김가상");
+        assertThat(files.get("Contents/header.xml")).contains("<hh:paraPr id=\"8\"><hh:lineSpacing type=\"PERCENT\" value=\"160\"/></hh:paraPr>");
+    }
+
+    @Test
     void 안내_글이_달라졌거나_다른_칸이면_지우지_않는다() throws Exception {
         Path form = folder.resolve("1.hwpx");
         zip(form, GUIDE, HEADER);

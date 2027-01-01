@@ -69,6 +69,24 @@ class FormsTest(unittest.TestCase):
         self.assertTrue(reason["guide"])
         self.assertEqual(body["criteria"], [])
 
+    def test_한_자리의_안내_여러_줄은_한_칸으로_합친다(self):
+        form = ("표\n# 배경 및 / 필요성 | ※ 개발이 필요한 까닭 / ※ 목표 고객의 현황\n# ※ 사업 방안을 기재 / ※ 추진 일정을 기재 / ◦ / -"
+                "\n# ※ 지원동기는 자세히 / ※ 활동계획은 간단히\n# 지원동기 | \n# 2. 활동계획 | ")
+        def join(*cells):
+            return [(c.이름, c.안내) for c in forms._one_place(list(cells), form)]
+        a, b = cell("필요성", "서술", 안내="개발이 필요한 까닭"), cell("고객 현황", "서술", 안내="목표 고객의 현황")
+        self.assertEqual(join(a, b), [("배경 및 필요성", "개발이 필요한 까닭\n목표 고객의 현황")])
+        plan, when = cell("방안", "서술", 안내="사업 방안을 기재", 항목="3-1. 사업화"), cell("일정", "서술", 안내="추진 일정을 기재", 항목="3-1. 사업화")
+        self.assertEqual(join(a, b, plan, when)[1:], [("3-1. 사업화", "사업 방안을 기재\n추진 일정을 기재")])
+        # 작은 제목을 이미 이름으로 읽었으면 큰 제목으로 바꾸지 않는다
+        self.assertEqual(forms._one_place([plan.model_copy(update={"이름": "사업 방안", "항목": "사업계획"}), when.model_copy(update={"항목": "사업계획"})],
+                                          "3-1. 사업 방안\n" + form)[0].이름, "사업 방안")
+        # 자리가 다르거나, 분량이 따로 있거나, 제목이 따로 있는 칸은 그대로 둔다
+        self.assertEqual(len(join(b, plan)), 2)
+        self.assertEqual(len(join(a, b.model_copy(update={"분량": "300자"}))), 2)
+        self.assertEqual(len(join(cell("지원동기", "서술", 안내="지원동기는 자세히"), cell("활동계획", "서술", 안내="활동계획은 간단히"))), 2)
+        self.assertEqual(len(join(a, cell("고객 수", "기본정보", 안내="목표 고객의 현황"))), 2)
+
     def test_본인_칸만_받고_유형은_목록에_있는_것만(self):
         cells = [cell("성명", "기본정보", 공통="성명"), cell("수임인 성명", "기본정보", 누구="다른 사람", 공통="성명"),
                  cell("년 월 일", "작성일"), cell("제품 사진", "사진"), cell("창업일", "기본정보")]
@@ -126,6 +144,16 @@ class FormsTest(unittest.TestCase):
                                      ("성명", "대표자(담당자)", "USER"), ("국고보조금 비율", "총사업비(신청금액)", "SELF"), ("국고보조금 금액", "총사업비(신청금액)", "USER"), ("지분 비율", None, "USER"), ("담당 업무", None, "USER"), ("성명", "신청자 현황", "USER")):
             with self.subTest(label=label, section=section):
                 self.assertEqual(forms._fill_by(cell(label, "기본정보", 항목=section)), want)
+
+    def test_번호가_붙은_둘째_사람부터는_직접_작성으로_둔다(self):
+        for label, section, want in (("성명", "대표제안자 ②", "SELF"), ("대표제안자 ③ 이메일", "대표제안자 ③", "SELF"), ("대표제안자②성명", None, "SELF"),
+                                     ("연락처", "신청자 2", "SELF"), ("성명", "참가자(2)", "SELF"),
+                                     ("성명", "대표제안자 ①", "USER"), ("성명", "신청자 1", "USER"), ("성명", "2. 신청자 정보", "USER"), ("성명", "② 신청자", "USER"),
+                                     ("참가자 2명 이상 모임명", None, "USER"), ("2지망 지역", "참가자", "USER"), ("경력", "신청자 2026년 현황", "USER")):
+            with self.subTest(label=label, section=section):
+                c = cell(label, "기본정보", 항목=section, 공통="성명")
+                self.assertEqual(forms._fill_by(c), want)
+                self.assertEqual(forms._common(c), None if want == "SELF" else "성명")
 
     def test_사업장_주소에_집_주소를_채우지_않는다(self):
         for label, guide, want in (("주소", "현재 실 사업장 주소지를 기재", None), ("주소(사업장 소재지)", None, None), ("사업장 주소", None, None),
