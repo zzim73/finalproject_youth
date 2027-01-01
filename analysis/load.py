@@ -4,7 +4,7 @@
   - 상세 표 칸 이름은 API 이름을 snake_case로 (plcyNm → plcy_nm)
   - 정책에는 보조금24에서 사람이 공고를 확인하고 고른 것(data/gov24_policy.csv)도 같이 넣는다
   - 온통청년에 적힌 신청 기간이 공고와 다르면 확인한 날짜(data/policy_dates.csv)로 바꿔 넣는다
-  - 다시 돌리면 바뀐 행은 고치고, 이번 수집에 없는 공고는 지우지 않고 item.is_active = false
+  - 다시 돌리면 바뀐 행은 고치고, 이번 수집에 없는 공고는 지우지 않고 item.is_active = false (단, 정책은 끄지 않고 그대로 두며 볼 때 날짜로 상태를 정한다)
 
 사용: .env 에 DATABASE_URL 을 넣고 .venv/bin/python analysis/load.py
      DB 없이 넣을 모양만 파일로: .venv/bin/python analysis/load.py --export  (→ data/final)
@@ -171,7 +171,7 @@ DATE_RULES = {"plcyNo": r"20\d{6}[0-9A-Z]{12}", "aplyPrdSeCdNm": "특정기간|�
 
 
 def fix_dates(df, path=DATES):
-    """신청 기간 세 칸을 공고에서 확인한 값으로 바꾼다. 확인한 날 뒤에 온통청년이 고친 정책은 새 글을 따른다."""
+    """신청 기간 세 칸을 공고에서 확인한 값으로 바꾼다. 확인한 날 뒤에 온통청년이 고친 정책은 새 글을 따른다(날짜 없는 "마감"은 빼고)."""
     fixes = pd.read_csv(path, dtype=str, encoding="utf-8-sig").fillna("").to_dict("records")
     bad = [f"{f['plcyNo']} {c}" for f in fixes for c, rule in DATE_RULES.items() if not re.fullmatch(rule, f[c])]
     bad += [f"{f['plcyNo']} 기간" for f in fixes if (f["aplyPrdSeCdNm"] == "특정기간") != bool(f["aplyYmd_end"]) or f["aplyYmd_start"] > (f["aplyYmd_end"] or "9")]
@@ -180,7 +180,9 @@ def fix_dates(df, path=DATES):
     fixes, rows = {f["plcyNo"]: f for f in fixes}, df.to_dict("records")
     for r in rows:
         f = fixes.get(r["plcyNo"])
-        if f and not str(r["lastMdfcnDt"])[:10] > f["checked"]:
+        # 해가 바뀌면 온통청년이 날짜도 없이 "마감"으로 한꺼번에 바꾼다. 확인한 날짜가 더 정확하니 지우지 않는다
+        bare = r["aplyPrdSeCdNm"] == "마감" and pd.isna(r["aplyYmd_end"])
+        if f and (bare or not str(r["lastMdfcnDt"])[:10] > f["checked"]):
             r.update({c: f[c] or None for c in ("aplyPrdSeCdNm", "aplyYmd_start", "aplyYmd_end")}, 상시=f["aplyPrdSeCdNm"] == "상시")
     return rows
 
@@ -239,6 +241,31 @@ def export():
     print(f"data/final: item {len(items)}행 + 상세 표 {len(TABLES)}개")
 
 
+def load_sources(cur, sources=TABLES, prepared=None):
+    """지정한 출처들을 현재 트랜잭션에 넣는다. prepared에 미리 만든 statements 결과가 있으면 다시 읽지 않는다."""
+    counts = {}
+    for src in sources:
+        table = TABLES[src][0]
+        item_sql, items, detail_sql, details = prepared[src] if prepared and src in prepared else statements(src)
+        if not items:
+            raise SystemExit(f"{src}: 0행이라 멈춤")
+        source = ITEM[src][0]
+        # shortcut: 보조금24에서 고른 정책도 안 꺼진다, 번호를 바꾸거나 목록에서 빼면 DB에서 직접 끄기
+        if source != "policy":  # 해가 바뀌면 온통청년이 계속 하는 제도까지 내려서 정책은 끄지 않는다
+            cur.execute("UPDATE item SET is_active = false WHERE source = %s", (source,))
+        cur.executemany(item_sql, items)
+        cur.executemany(detail_sql, details)
+        n = cur.execute(
+            "SELECT count(*) FROM item WHERE source = %s AND is_active AND item_id = ANY(%s)",
+            (source, [row[0] for row in items]),
+        ).fetchone()[0]
+        if n != len(items):  # 키가 겹치면 여기서 걸린다
+            raise SystemExit(f"{table}: 파일 {len(items)}행, DB {n}행이라 되돌림")
+        print(f"{table:14s} {n:5d}행")
+        counts[src] = n
+    return counts
+
+
 def main():
     if "--export" in sys.argv:
         return export()
@@ -249,18 +276,7 @@ def main():
         if cur.execute("SELECT to_regclass('public.item')").fetchone()[0] is None:
             cur.execute(bc.Path(__file__).with_name("schema.sql").read_text(encoding="utf-8"))
             print("schema.sql로 표를 만들었음")
-        for src, (table, *_) in TABLES.items():
-            item_sql, items, detail_sql, details = statements(src)
-            if not items:
-                raise SystemExit(f"{src}: 0행이라 멈춤")
-            source = ITEM[src][0]
-            cur.execute("UPDATE item SET is_active = false WHERE source = %s", (source,))
-            cur.executemany(item_sql, items)
-            cur.executemany(detail_sql, details)
-            n = cur.execute("SELECT count(*) FROM item WHERE source = %s AND is_active", (source,)).fetchone()[0]
-            if n != len(items):  # 키가 겹치면 여기서 걸린다
-                raise SystemExit(f"{table}: 파일 {len(items)}행, DB {n}행이라 되돌림")
-            print(f"{table:14s} {n:5d}행")
+        load_sources(cur)
     # DB에 다 넣고 나서 부른다. AI가 오류 나도 넣은 데이터는 남고, pay_to.py만 다시 돌리면 된다
     print("새 현금 정책을 AI가 읽는 중 (여기서 오류가 나면 pay_to.py만 다시 돌리기)")
     import pay_to

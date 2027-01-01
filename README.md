@@ -51,11 +51,13 @@ cd backend && ./gradlew bootRun                         # http://localhost:8080 
 .venv/bin/python -m unittest discover tests                # 시험 (인터넷·DB 없이)
 ```
 
-마감 알림 메일은 서류를 만들던 공고가 3일 안에 마감될 때, 메일 알림을 켠 회원에게 한 번만 보낸다. MCP 도구(`app/mail/server.py`)가 Gmail로 보낸다 (`.env`에 `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD`, `MAIL_TO`, `DATABASE_URL` 필요).
+마감 알림 메일은 서류를 만들던 공고가 3일 안에 마감될 때, 새 공고 메일은 관심 분야에 새로 올라오거나 다시 열린 공고를 메일 알림을 켠 회원에게 보낸다. MCP 도구(`app/mail/server.py`)가 Gmail로 보낸다 (`.env`에 `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD`, `MAIL_TO`, `DATABASE_URL` 필요).
 
 ```bash
-.venv/bin/python -m app.mail.remind                       # 보내지 않고 보기만
-.venv/bin/python -m app.mail.remind --send                # 보내기 (MAIL_TO에 적은 시험 주소로)
+.venv/bin/python -m app.mail.news                         # 새 공고 메일: 보내지 않고 보기만
+.venv/bin/python -m app.mail.news --send                  # 새 공고 메일 보내기
+.venv/bin/python -m app.mail.remind                       # 마감 알림: 보내지 않고 보기만
+.venv/bin/python -m app.mail.remind --send                # 마감 알림 보내기 (MAIL_TO에 적은 시험 주소로)
 .venv/bin/python -m app.mail.remind --send --thread 1     # 마감이 멀어도 서류 1번으로 한 통 (시연용)
 ```
 
@@ -78,6 +80,8 @@ cd backend && ./gradlew bootRun                         # http://localhost:8080 
 온통청년에 없는 현금 지원은 보조금24에서 사람이 공고를 확인하고 골라 `data/gov24_policy.csv`에 둔다(저장소에는 없음, 따로 전달). `load.py`가 온통청년 정책과 같이 `policy`에 넣고, 이 파일이 없으면 멈춘다. 번호는 `보조금24 수정일 8자리 + 서비스ID`, 목록 칸은 `|`로 나눈다.
 
 ```bash
+.venv/bin/python analysis/daily.py               # 매일 업데이트 미리보기 (수집·전처리·DB 비교, DB에 안 씀)
+.venv/bin/python analysis/daily.py --apply       # 매일 업데이트 실행 (DB 적재 + pay_to + 새 공고·마감 알림 메일, --no-collect로 수집 생략 가능)
 .venv/bin/python analysis/pipeline.py            # API 수집 → 정제 → 1차 → 2차 → data/final (DB 넣을 모양)
 .venv/bin/python analysis/load.py                # data 를 DB에 넣고, 새 현금 정책은 AI가 누가 받는지 적기 (.env 의 DATABASE_URL, OPENAI_API_KEY)
 .venv/bin/python -m uvicorn review_app:app --app-dir analysis --port 8100   # 검토 화면 http://localhost:8100

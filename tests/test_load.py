@@ -59,11 +59,66 @@ class Picks(unittest.TestCase):
         self.assertEqual(got(self.dates()), [("특정기간", "2026-11-30", False), kept])
         self.assertEqual(got(self.dates(), lastMdfcnDt="2026-12-31"), [kept, kept])  # 확인한 뒤에 원본이 고쳐졌으면 그대로
         self.assertEqual(got(self.dates(aplyPrdSeCdNm="마감", aplyYmd_start="", aplyYmd_end="")), [("마감", None, False), kept])
+        self.assertEqual(got(self.dates(), lastMdfcnDt="2027-01-01", aplyPrdSeCdNm="마감", 상시=False)[0], ("특정기간", "2026-11-30", False))  # 날짜 없는 "마감"은 확인한 날짜를 못 지운다
 
     def test_이상한_신청_기간이면_멈춘다(self):
         for bad in ({"aplyYmd_end": "2026.11.30"}, {"aplyYmd_end": ""}, {"aplyYmd_start": "2026-12-01"}, {"aplyPrdSeCdNm": "상시"}, {"quote": ""}, {"url": "없음"}):
             with self.subTest(bad), self.assertRaises(SystemExit):
                 load.fix_dates(pd.DataFrame([{"plcyNo": "1"}]), self.dates(**bad))
+
+    def test_출처_적재_정책은_안_끄고_이번_ID만_검증하며_0행과_중복은_멈춘다(self):
+        class FakeCur:
+            def __init__(self, rows):
+                self.rows = dict(rows)  # item_id -> (source, is_active)
+                self.sqls = []
+                self._res = None
+
+            def execute(self, sql, params=None):
+                self.sqls.append((sql, params))
+                if sql.startswith("UPDATE item SET is_active = false"):
+                    src, = params
+                    for k, (s, _) in list(self.rows.items()):
+                        if s == src:
+                            self.rows[k] = (s, False)
+                elif "item_id = ANY(%s)" in sql:
+                    src, ids = params
+                    id_set = set(ids)
+                    self._res = (sum(1 for k, (s, a) in self.rows.items() if s == src and a and k in id_set),)
+                return self
+
+            def executemany(self, sql, rows):
+                if sql == "item_sql":
+                    for r in rows:
+                        self.rows[r[0]] = (r[1], True)
+
+            def fetchone(self):
+                return self._res
+
+        cur = FakeCur({
+            "policy:keep_on": ("policy", True),
+            "policy:keep_off": ("policy", False),
+            "recruit:old": ("recruit", True),
+        })
+        with self.assertRaises(SystemExit):
+            load.load_sources(cur, ["youthcenter_policy"], {"youthcenter_policy": ("item_sql", [], "det_sql", [])})
+        # 중복 item_id는 이번 ID 수와 달라 멈춤
+        with self.assertRaises(SystemExit):
+            load.load_sources(cur, ["youthcenter_policy"],
+                              {"youthcenter_policy": ("item_sql", [("policy:dup", "policy"), ("policy:dup", "policy")], "det_sql", [("policy:dup",), ("policy:dup",)])})
+        cur.rows.pop("policy:dup", None)
+        # 정책은 기존 누락 활성·비활성 모두 그대로 두고 이번 ID만 검증, 채용은 누락분 비활성화
+        got = load.load_sources(cur, ["youthcenter_policy", "public_recruit"], {
+            "youthcenter_policy": ("item_sql", [("policy:new", "policy")], "det_sql", [("policy:new",)]),
+            "public_recruit": ("item_sql", [("recruit:new", "recruit")], "det_sql", [("recruit:new",)]),
+        })
+        self.assertEqual(got, {"youthcenter_policy": 1, "public_recruit": 1})
+        self.assertEqual(cur.rows["policy:keep_on"], ("policy", True))
+        self.assertEqual(cur.rows["policy:keep_off"], ("policy", False))
+        self.assertEqual(cur.rows["policy:new"], ("policy", True))
+        self.assertEqual(cur.rows["recruit:old"], ("recruit", False))
+        self.assertEqual(cur.rows["recruit:new"], ("recruit", True))
+        updated = [p[0] for s, p in cur.sqls if s.startswith("UPDATE item SET is_active = false")]
+        self.assertEqual(updated, ["recruit"])
 
 
 if __name__ == "__main__":

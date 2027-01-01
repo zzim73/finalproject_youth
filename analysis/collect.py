@@ -79,7 +79,7 @@ def fetch(name):
             r = requests.get(url, params={**params, **page_param(p)}, headers=headers, timeout=60)
         text = r.text
         if r.status_code != 200 or ("SERVICE_KEY" in text and "ERROR" in text):
-            print(f"  [{name}] {r.status_code} 실패: {text[:120]!r}")
+            print(f"  [{name}] {r.status_code} 실패")
             return False
         if is_empty(name, text):
             break
