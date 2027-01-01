@@ -6,7 +6,7 @@ from pydantic import ValidationError
 
 from .answer import SOURCES_LINE, is_more, told_before
 from .llm import LlmError, chat
-from .schemas import Found, Intent, Message, NextAction, NextStep, RagInput, Role, SearchHit, SourceGroup, Understanding
+from .schemas import Found, Intent, Message, NextAction, NextStep, RagInput, Report, Role, SearchHit, SourceGroup, Step, Understanding, unreported
 from .search import TOP_K, TOP_K_SHORT, mentioned, search
 from .understand import MAX_GROUPS, understand
 
@@ -58,7 +58,8 @@ def decide(request: RagInput, asked: Understanding, found: Found) -> NextStep:
         raise LlmError(f"다음에 할 일을 읽지 못했어요: {e}") from e
 
 
-def find(request: RagInput) -> Found:
+def find(request: RagInput, report: Report = unreported) -> Found:
+    report(Step.UNDERSTAND)
     if named := mentioned(request.question, request.history, request.today):
         return Found(hits=named)
     found = understand(request.question, request.history)
@@ -68,14 +69,17 @@ def find(request: RagInput) -> Found:
         return found
     # 목록은 글이 비슷한 순서로만 고른다. 공고가 열리는 곳을 말했으면 그곳부터 찾는 평소 검색이 맞다. 정책의 지역은 곳이 아니라 자격이라 목록으로 둔다
     wide = asked.intent is Intent.LIST and (not asked.regions or asked.groups == [SourceGroup.POLICY])
+    report(Step.SEARCH)
     found.hits = search(asked.query, asked.groups, request.today, wide, ", ".join(asked.keywords), told, asked.regions, asked.regions_out)
     # 목록은 접수 중인 공고 전체라 더 풀 조건이 없고, 더 보기에서 맞는 것이 떨어졌으면 "더 없다"가 맞는 답이다
     if wide or is_more(request.question):
         return found
+    report(Step.REVIEW)
     step = found.next_step = decide(request, asked, found)
     if step.action is NextAction.ASK and step.ask.strip() and not PRIVATE.search(step.ask) and not just_asked(request.history):
         found.ask = step.ask.strip()
     elif step.action is NextAction.RETRY:
+        report(Step.RETRY)
         groups: list[SourceGroup] = list(dict.fromkeys(step.groups))[:MAX_GROUPS] or asked.groups
         # 빼 달라는 지역은 LLM이 고르지 못하게 처음 것을 그대로 쓴다
         again = search(step.query or asked.query, groups, request.today, False, ", ".join(step.keywords), told, step.regions, asked.regions_out)

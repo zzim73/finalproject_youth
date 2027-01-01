@@ -22,6 +22,9 @@ ORG_WORDS = ("기업", "회사", "업체", "법인", "사업체", "사업장", "
 PERSON_TITLE = re.compile(r"대학(?:원)?생|(?:" + "|".join(ORG_WORDS) + r")대표(?:자|(?=인적))")
 STAFF = re.compile(r"실무자|담당자")  # 대표자와 다른 사람일 수 있다. 신청자의 값을 넣지 않고 직접 쓰게 한다
 APPLICANT = re.compile(r"대표자|신청인|신청자|본인")
+# "대표제안자 ②", "신청자 2"처럼 사람 뒤에 붙은 둘째부터의 번호. 신청자가 아닌 다른 사람이다. "2. 신청자"와 "참가자 2명"은 아니다
+NTH = re.compile(r"(?:제안자|대표자?|신청자|신청인|참가자|참여자|지원자|구성원|팀원)\s*[(\[]?\s*"
+                 r"(?:[②-⑳⑵-⒇❷-❿➁-➉]|(?:[2-9]|1\d)(?=$|[\s)\]:,.])(?!\s*(?:명|인|팀|개|차|회|세)(?![가-힣])|[.-]\d))")
 MONEY = re.compile(r"사업비|신청금액|보조금|부담금")
 WORKPLACE = re.compile(r"(?:사업장|기업|회사|본사|법인|점포)의?(?:주소|소재지)")
 PERSONAL_WORDS = ("대표자", "신청인", "신청자", "팀장", "본인", "참가자", "휴대", "개인", "자택", "주민등록")
@@ -165,6 +168,7 @@ PROMPT = """아래 <문서>들은 공고 한 건의 공고문과 서식 파일�
 
 작성할_칸
 - 신청자가 서식에 직접 채우는 칸을 하나씩 나눠 빠짐없이 쓴다. "성명, 생년월일, 주소"처럼 묶지 않는다. 이름은 짧은 칸 이름만 쓴다(성명, 주소). 칸 이름이 두 줄이면 뒷줄을 빼지 말고 이어서 한 이름으로 쓴다("희망 / 지역" → "희망 지역", "주소 / (본사 소재지)" → "주소(본사 소재지)"). 주민등록번호 칸도 빼지 않는다. 표에서 같은 줄이 되풀이되면 한 줄만 쓴다.
+- 글을 쓰는 자리가 하나면 서술 칸도 하나다. 한 자리에 "※ ..." 같은 안내가 여러 줄 있어도 줄마다 나누지 않는다. 이름은 그 자리의 제목이고, 안내에는 여러 줄을 순서대로 모두 옮긴다.
 - 종류: "서술"은 스스로 문장을 지어 써야 하는 칸만이다. 서명과 날인은 "서명", 보기를 고르는 칸은 "체크", 서식을 쓰거나 내는 날을 적는 칸(서명 옆의 "년 월 일" 등)은 "작성일", 사진·그림·설계도를 붙이는 자리는 "사진"이다. 생년월일·창업일 같은 다른 날짜, 금액, 사진의 제목을 포함한 나머지는 "기본정보"다.
 - 누구: 신청자 본인이나 본인의 회사·계획·집에 관한 칸이면 "신청자". 배우자, 예비배우자, 세대원, 대리인(수임인), 실무자, 담당자처럼 신청자가 아닌 사람의 정보를 적는 칸과, 접수번호·관리번호·검토자·담당자 칸, 근로형태 확인서의 사업장 정보처럼 회사나 기관이 작성해 주는 칸은 "다른 사람"이다. 위임인은 신청자다. 동의자나 확약자는 신청자로 본다.
 - 공통: 신청자 본인의 성명, 생년월일, 성별, 전화번호(휴대전화와 연락처 포함), 이메일, 주소(자택과 주민등록상 주소 포함)를 적는 칸이면 그 이름을 고른다(대표자 성명·연락처·이메일 포함). 다른 사람의 것, 기업·회사·사업장·기관·점포의 전화번호·소재지·이메일, 관계나 직위는 null이다.
@@ -188,6 +192,10 @@ def norm(s: str | None) -> str:
     return re.sub(r"[^0-9A-Za-z가-힣]", "", unicodedata.normalize("NFKC", s or ""))
 
 
+def squeeze(s: str) -> str:
+    return re.sub(r"\s+", " ", s).strip()
+
+
 def _fill_by(c: 칸) -> str:
     n = norm(c.이름)
     if c.종류 in ("서명", "체크", "작성일", "사진") or any(x in n for x in SECRET):
@@ -197,6 +205,8 @@ def _fill_by(c: 칸) -> str:
             return "SELF"
         place = norm(f"{c.항목 or ''} {c.이름}")
         if STAFF.search(place) and not APPLICANT.search(place):
+            return "SELF"
+        if NTH.search(c.항목 or "") or NTH.search(c.이름):
             return "SELF"
         if n.endswith("비율") and MONEY.search(place):  # 금액을 적으면 계산되는 칸
             return "SELF"
@@ -233,6 +243,49 @@ def _max_length(text: str | None) -> int | None:
     return int(m[1].replace(",", "")) if m else None
 
 
+TELL = re.compile(r"\s*([※☞*•])")  # 안내 줄 앞의 표시
+
+
+def _one_place(cells: list[칸], source: str) -> list[칸]:
+    """한 자리의 안내 여러 줄을 줄마다 다른 서술 칸으로 읽었으면 하나로 합친다. 비슷한 질문을 여러 번 하지 않게 한다"""
+    boxes, titles = [], set()  # [(왼쪽 칸의 글, [안내 줄. 안내가 아니면 빈 글자])], 안내가 아닌 글들
+    for row in re.split(r"\n# ", source):
+        left = ""
+        for box in row.split(" | "):
+            lines = re.split(r" / |\n", box)
+            boxes.append((left, [norm(x) if TELL.match(x) else "" for x in lines]))
+            titles |= {norm(re.sub(r"^[\W\d]+", "", x)) for x in lines if not TELL.match(x)}
+            left = squeeze(box.replace(" / ", " "))
+
+    def at(c: 칸, lines: list[str]) -> list[int]:
+        g = norm(c.안내)
+        return [i for i, x in enumerate(lines) if x and g and (g in x or len(x) > 5 and x in g)]
+
+    def together(a: 칸, b: 칸) -> str | None:
+        """둘의 안내가 한 자리에 이어져 있으면 그 자리의 왼쪽 글"""
+        if (a.종류, b.종류) != ("서술", "서술") or (a.서식, a.쓰는_때, a.조건, a.분량) != (b.서식, b.쓰는_때, b.조건, b.분량):
+            return None
+        if norm(b.이름) in titles:  # 제목이 따로 있으면 쓰는 자리도 따로 있다
+            return None
+        for left, lines in boxes:
+            x, y = at(a, lines), at(b, lines)
+            if x and y and max(x) < min(y) and all(lines[max(x):min(y)]):
+                return left
+        return None
+
+    out, last = [], None  # last: 바로 앞에서 읽은 칸. 합친 칸이 아니라 원래 칸끼리 견준다
+    for c in cells:
+        left = together(last, c) if last else None
+        last = c
+        if left is None:
+            out.append(c)
+            continue
+        a = out[-1]
+        name = left if 1 < len(left) <= 40 else a.이름 if norm(a.이름) in titles else a.항목 if a.항목 and a.항목 == c.항목 else a.이름
+        out[-1] = a.model_copy(update={"이름": name, "안내": f"{a.안내}\n{c.안내}", "참고": list(dict.fromkeys(a.참고 + c.참고))[:3]})
+    return out
+
+
 def _build(r: Extraction, source: str, names: dict[str, str], skipped: list[Skipped], usage: llm.Usage) -> ParsedForm:
     """원문과 대조하면서 돌려줄 모양으로 바꾼다. names: AI에 보낸 이름 → 올린 이름"""
     src = norm(source)
@@ -262,7 +315,7 @@ def _build(r: Extraction, source: str, names: dict[str, str], skipped: list[Skip
                       # 안내와 참고는 질문과 초안의 기준이 되므로 원문에 없으면 버린다
                       guide=c.안내 if found(c.안내) else None, when=c.쓰는_때, condition=c.조건,
                       notes=[x for x in c.참고 if found(x)])
-                for i, c in enumerate(r.작성할_칸, 1)],
+                for i, c in enumerate(_one_place(r.작성할_칸, source), 1)],
         criteria=[x for x in r.심사_기준 if found(x)],
         skipped=skipped, usage=usage)
 

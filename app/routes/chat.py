@@ -1,27 +1,30 @@
 """청년몽땅 AI 채팅. 공고를 찾아(app/rag) 답과 출처를 돌려준다
 
-POST /api/chat                : 로그인하지 않은 사람. 화면이 바로 부른다
+POST /api/chat                : 로그인하지 않은 사람. 화면이 바로 부른다 (SSE: step → result나 error, app/routes/progress.py)
+GET  /api/chat/answers/{id}   : 연결이 끊긴 화면이 그 질문의 마지막 소식을 다시 받는다
 POST /internal/ai/chat/search : 로그인한 사람의 앞 절반(검색). Spring만 부른다
 POST /internal/ai/chat/starters : 첫 화면 질문 후보. Spring이 자격과 관심 분야로 고른다
 POST /internal/ai/chat/answer : 뒤 절반(답변). 검색과 답변 사이에 Spring이 찾은 공고의 자격을 판정한다
 """
 from datetime import date, datetime
 from enum import StrEnum
+from typing import Annotated
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Path
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 
 from ..rag import find as finder
 from ..rag.answer import CITATION, answer
 from ..rag.card import Card, card
 from ..rag.conditions import used_conditions
 from ..rag.llm import LlmError
-from ..rag.schemas import Condition, Found, Household, Message, Profile, RagInput, Role, SearchHit, Source, Verdict
+from ..rag.schemas import Condition, Found, Household, Message, Profile, RagInput, Report, Role, SearchHit, Source, Verdict
 from ..rag.search import documents, search
 from ..rag.shortlist import shortlist
 from ..rag.starters import Starter, starters
+from .progress import News, kept, stream
 from .threads import only_spring
 
 MAX_MESSAGES = 20
@@ -29,12 +32,19 @@ MAX_CONTENT = 4000
 WARM_UP_QUERY = "청년"
 KOREA = ZoneInfo("Asia/Seoul")   # Spring의 자격 판정과 같은 날짜로 나이와 마감을 본다
 
+GUEST_ID = r"^[0-9a-f]{32}$"   # 짐작할 수 없는 이름이라야 남의 답을 못 본다. 회원의 이름에는 ":"이 있어 여기로는 찾을 수 없다
+
 router = APIRouter(prefix="/api")
 internal = APIRouter(prefix="/internal/ai/chat", dependencies=[Depends(only_spring)])
 
 
 class ChatIn(BaseModel):
     messages: list[Message]
+    id: str | None = None   # 끊긴 답을 다시 찾을 이름. Spring은 "회원 번호:화면이 만든 이름"으로 보낸다
+
+
+class GuestIn(ChatIn):
+    id: str | None = Field(default=None, pattern=GUEST_ID)
 
 
 class SearchOut(BaseModel):
@@ -84,10 +94,9 @@ class ChatOut(BaseModel):
 
 
 class ChatError(HTTPException):
-    """Spring에는 detail이 그대로 가고(문서 작성 스레드와 같은 모양), 화면에는 message만 보여 준다"""
+    """detail은 문서 작성 스레드의 오류와 같은 모양이다"""
     def __init__(self, status: int, code: str, message: str) -> None:
         super().__init__(status, {"code": code, "message": message})
-        self.message = message
 
 
 def warm_up() -> None:
@@ -111,9 +120,9 @@ def to_input(body: ChatIn, profile: Profile) -> RagInput:
     )
 
 
-def find(request: RagInput) -> Found:
+def find(request: RagInput, report: Report) -> Found:
     try:
-        return finder.find(request)
+        return finder.find(request, report)
     except LlmError as e:
         raise ChatError(502, "AI_FAILED", str(e)) from e
     except (OSError, RuntimeError) as e:
@@ -125,11 +134,11 @@ def asked(ask: str) -> ChatOut:
     return ChatOut(reply=ask, sources=[], personal=False, follow=None, more=False)
 
 
-def reply(request: RagInput, hits: list[SearchHit], verdicts: list[Verdict], changeable: bool = False) -> ChatOut:
+def reply(request: RagInput, hits: list[SearchHit], verdicts: list[Verdict], report: Report, changeable: bool = False) -> ChatOut:
     chosen = shortlist(request, hits, verdicts)
     hits = chosen.hits
     try:
-        result = answer(request, hits, verdicts, chosen)
+        result = answer(request, hits, verdicts, chosen, report)
     except LlmError as e:
         raise ChatError(502, "AI_FAILED", str(e)) from e
     sources = [CitedSource(
@@ -142,21 +151,43 @@ def reply(request: RagInput, hits: list[SearchHit], verdicts: list[Verdict], cha
     )
 
 
-@router.post("/chat", response_model=ChatOut)
-def chat(body: ChatIn) -> ChatOut | JSONResponse:
-    try:
-        request = to_input(body, Profile())
+def last_news(key: str) -> News:
+    if news := kept(key):
+        return news
+    raise ChatError(404, "NOT_FOUND", "보관한 답이 없어요.")
+
+
+@router.post("/chat")
+def chat(body: GuestIn) -> StreamingResponse:
+    request = to_input(body, Profile())
+
+    def work(report: Report) -> ChatOut:
         # 누구인지 몰라서 자격 판정 없이 답한다
-        found = find(request)
-        return asked(found.ask) if found.ask else reply(request, found.hits, verdicts=[])
-    except ChatError as e:
-        return JSONResponse({"error": e.message}, status_code=e.status_code)
+        found = find(request, report)
+        return asked(found.ask) if found.ask else reply(request, found.hits, [], report)
+
+    return stream(work, body.id)
+
+
+@router.get("/chat/answers/{key}")
+def guest_answer(key: Annotated[str, Path(pattern=GUEST_ID)]) -> News:
+    return last_news(key)
 
 
 @internal.post("/search")
-def search_for_spring(body: ChatIn) -> SearchOut:
-    found = find(to_input(body, Profile()))
-    return SearchOut(hits=found.hits, ask=found.ask)
+def search_for_spring(body: ChatIn) -> StreamingResponse:
+    request = to_input(body, Profile())
+
+    def work(report: Report) -> SearchOut:
+        found = find(request, report)
+        return SearchOut(hits=found.hits, ask=found.ask)
+
+    return stream(work, body.id, keep_result=False)   # 찾은 공고는 답이 아니라서 보관하지 않는다
+
+
+@internal.get("/answers/{key}")
+def member_answer(key: str) -> News:
+    return last_news(key)
 
 
 @internal.post("/starters")
@@ -169,9 +200,8 @@ def starters_for_spring() -> StartersOut:
 
 
 @internal.post("/answer")
-def answer_for_spring(body: AnswerIn) -> ChatOut:
-    if body.ask:
-        return asked(body.ask)
+def answer_for_spring(body: AnswerIn) -> StreamingResponse:
     request = to_input(body, body.profile).model_copy(update={"household": body.household or Household()})
     # household 칸을 안 보내는 옛 Spring은 바꾼 조건도 받지 못한다. 그때는 버튼이 나오지 않게 조건을 비워 둔다
-    return reply(request, body.hits, body.verdicts, changeable="household" in body.model_fields_set)
+    changeable = "household" in body.model_fields_set
+    return stream(lambda report: asked(body.ask) if body.ask else reply(request, body.hits, body.verdicts, report, changeable), body.id)

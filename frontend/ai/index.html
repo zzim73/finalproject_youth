@@ -11,12 +11,14 @@
 <body class="home">
 <!-- 왼쪽 메뉴. 좁은 화면에서는 숨겼다가 버튼을 누르면 나온다 -->
 <nav class="side" id="side" popover aria-label="대화 탐색">
+  <a class="back" href="/index.html"><img src="assets/icon-back.svg" alt="">청년몽땅정보통</a>
   <a class="brand" href="index.html"><img src="assets/mongddang.png" alt="">청년몽땅 AI</a>
   <button type="button" class="new" data-new><img src="assets/icon-new.svg" alt="">새 대화</button>
   <h2>대화 기록</h2>
   <ul id="histChats"></ul>
   <p>대화는 이 브라우저에만 저장돼요.</p>
-  <a class="back" href="/index.html"><img src="assets/icon-back.svg" alt="">청년몽땅정보통</a>
+  <button type="button" class="me" id="me" hidden><i aria-hidden="true"></i><span><b></b><small></small></span></button>
+  <a class="me" id="login" href="/userSeoulLogin.do" target="_blank" hidden><i aria-hidden="true"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="10" cy="6.5" r="3.5"/><path d="M3.5 17a6.5 6.5 0 0 1 13 0"/></svg></i><span><b>로그인</b><small>내 조건에 맞는 답을 받아요</small></span></a>
 </nav>
 
 <main id="main">
@@ -28,7 +30,6 @@
   <header class="top">
     <h1 id="title"></h1>
     <button type="button" class="open-thread" data-thread disabled aria-controls="thread" aria-expanded="false"><img src="assets/icon-file.svg" alt="">신청 준비하기</button>
-    <button type="button" class="open-history" id="openHistory">대화 기록</button>
   </header>
 
   <section class="hero">
@@ -39,13 +40,6 @@
 
   <div class="log" id="log" aria-live="polite"></div>
 
-  <section class="history col">
-    <div class="who"><img src="assets/mongddang.png" alt="">청년몽땅 AI</div>
-    <h1>어떤 대화를 이어갈까요?</h1>
-    <button type="button" class="text" data-new>새 질문 시작하기</button>
-    <ul id="histPage"></ul>
-  </section>
-
   <div class="trying col" id="trying" role="status" hidden><p><b>바꾼 조건으로 답하고 있어요</b><span></span></p><button type="button" id="untry">내 조건으로 돌아가기</button></div>
   <form class="ask" id="form">
     <label for="q" class="hide">질문 입력</label>
@@ -55,7 +49,7 @@
   </form>
 
   <section class="examples">
-    <div class="age"><h2 id="exTitle"></h2><div role="group" aria-label="나이대" id="ages"><button type="button" data-age="20">20대</button><button type="button" data-age="30">30대</button></div></div>
+    <div class="for-me"><h2 id="exTitle"></h2><a id="toLogin" href="/userSeoulLogin.do" target="_blank" hidden>로그인하고 맞춤 질문 보기</a><button type="button" id="toProfile" hidden>내 정보 채우고 맞춤 질문 보기</button></div>
     <div class="qs" id="qs"></div>
     <p class="basis" id="basis"></p>
   </section>
@@ -108,7 +102,7 @@
           <table>
             <tr><th scope="row">목적</th><td>저장한 정보에 맞는 공고 안내와 자격 확인</td></tr>
             <tr><th scope="row">항목</th><td>나이(생년월일로 계산), 성별, 사는 지역, 결혼 여부, 학력, 학교 종류, 전공, 취업 상태, 경력, 연소득, 병역, 특별 조건(장애인 제외), 관심 분야, 답변할 때 직접 바꾼 가구 조건</td></tr>
-            <tr><th scope="row">보유·이용 기간</th><td><b>답변을 만드는 동안 이용하고, 채팅 서버에는 따로 저장하지 않음</b></td></tr>
+            <tr><th scope="row">보유·이용 기간</th><td><b>답변을 만드는 동안 이용하고, 연결이 끊겼을 때 다시 보여 드리려고 답변만 10분간 보관한 뒤 삭제</b></td></tr>
           </table>
         </details>
       </div>
@@ -142,6 +136,6 @@
   </form>
 </dialog>
 <div class="toast" id="toast" role="status"></div>
-<script src="chat.js?v=9"></script>
+<script src="chat.js?v=13"></script>
 </body>
 </html>

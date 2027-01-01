@@ -1,5 +1,6 @@
 """문서 작성 스레드 SSE 시험. LLM은 부르지 않는다. 실행: python -m unittest discover tests"""
 import json
+import threading
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -240,6 +241,72 @@ class ThreadSseRouteTest(unittest.TestCase):
         self.assertEqual((p1, p2), ("첫 초안", "고친 초안"))
         self.assertEqual(events[-1][0], "result")
         self.assertEqual(events[-1][1]["sections"][0]["text"], "고친 초안")
+
+    def test_초안_SSE는_다시_쓰는_칸의_글자만_보낸다(self):
+        body = dict(notice=NOTICE, fields=[field("f1"), field("f2")], answers=[dict(fieldId=i, question="이유는?", answer="월세") for i in ("f1", "f2")], asked=True)
+        streams = [fake_stream(text(f1="사유", f2="계획")), fake_stream(text(f1="바뀐 사유", f2="고친 계획"))]
+        with patch.object(llm, "ask_stream", side_effect=streams), \
+                patch.object(llm, "ask", side_effect=[(checked(f1=[], f2=["문제"]), USAGE), (checked(f2=[]), USAGE)]):
+            events = parse_sse(self.web.post("/internal/ai/drafts/stream", json=body, headers=KEY).text)
+        again = [d for n, d in events if n == "draft.delta" and d["pass"] == 2]
+        self.assertEqual(({d["fieldId"] for d in again}, "".join(d["text"] for d in again)), ({"f2"}, "고친 계획"))
+        self.assertEqual([s["text"] for s in events[-1][1]["sections"]], ["사유", "고친 계획"])
+
+    def test_초안_SSE는_LangGraph를_지나고_일반_응답과_결과가_같다(self):
+        body = dict(notice=NOTICE, fields=[field("f1")], answers=[dict(fieldId="f1", question="이유는?", answer="월세")], asked=True)
+        first, second = text(f1="첫 초안"), text(f1="고친 초안")
+        bad, good = (checked(f1=["문제"]), USAGE), (checked(f1=[]), USAGE)
+        with patch.object(llm, "ask", side_effect=[(first, USAGE), bad, (second, USAGE), good]):
+            plain = self.web.post("/internal/ai/drafts", json=body, headers=KEY).json()
+        with patch.object(llm, "ask_stream", side_effect=[fake_stream(first), fake_stream(second)]), \
+                patch.object(llm, "ask", side_effect=[bad, good]), \
+                patch.object(drafts.graph, "stream", wraps=drafts.graph.stream) as ran:
+            r = self.web.post("/internal/ai/drafts/stream", json=body, headers=KEY)
+        self.assertEqual(ran.call_count, 1)
+        self.assertEqual(parse_sse(r.text)[-1], ("result", plain))
+
+    def _chat(self, streams, asks):
+        body = dict(notice=NOTICE, fields=[field("f1")], answers=[dict(fieldId="f1", question="이유는?", answer="월세")], asked=True,
+                    instruction="짧게", sections=[dict(fieldId="f1", text="원래 글")])
+        with patch.object(llm, "ask_stream", side_effect=streams), patch.object(llm, "ask", side_effect=asks), \
+                patch.object(drafts.revise_graph, "stream", wraps=drafts.revise_graph.stream) as ran:
+            events = parse_sse(self.web.post("/internal/ai/drafts/stream", json=body, headers=KEY).text)
+        self.assertEqual(ran.call_count, 1)
+        return body, events
+
+    def test_채팅_SSE도_LangGraph를_지나고_일반_응답과_결과가_같다(self):
+        first, second = revised(f1="1등 글"), revised(말="다시 고쳤어요", f1="고친 글")
+        bad, good = (compared(f1=["1등"]), USAGE), (compared(f1=[]), USAGE)
+        body, events = self._chat([fake_stream(first), fake_stream(second)], [bad, good])
+        with patch.object(llm, "ask", side_effect=[(first, USAGE), bad, (second, USAGE), good]):
+            plain = self.web.post("/internal/ai/drafts", json=body, headers=KEY).json()
+        self.assertEqual(events[-1], ("result", plain))
+        self.assertEqual((plain["sections"][0]["text"], plain["reply"]), ("고친 글", "다시 고쳤어요"))
+        self.assertEqual([d["stage"] for n, d in events if n == "step"], ["revise", "review", "revise", "review"])
+        self.assertEqual("".join(d["text"] for n, d in events if n == "draft.delta" and d["pass"] == 2), "고친 글")
+
+    def test_채팅에서_다시_고친_글을_확인하지_못하면_앞의_글을_준다(self):
+        _, events = self._chat([fake_stream(revised(f1="앞의 글")), fake_stream(revised(말="새 말", f1="확인 못 한 글"))],
+                               [(compared(f1=["문제"]), USAGE), llm.LlmError("x")])
+        self.assertEqual(events[-1][0], "result")
+        self.assertEqual((events[-1][1]["sections"][0]["text"], events[-1][1]["reply"]), ("앞의 글", "고쳤어요"))
+
+    def test_글자는_초안을_다_쓰기_전에_나온다(self):
+        req = drafts.DraftRequest(notice=NOTICE, fields=[field("f1")], answers=[dict(fieldId="f1", question="이유는?", answer="월세")], asked=True)
+        draft, received, waited = text(f1="먼저 보이는 글"), threading.Event(), []
+
+        def slow(*_):
+            raw = draft.model_dump_json()
+            yield raw[:-4]
+            waited.append(received.wait(5))  # 앞의 글자를 받은 뒤에야 나머지를 쓴다
+            yield raw[-4:]
+            return draft, USAGE
+
+        with patch.object(llm, "ask_stream", side_effect=slow), patch.object(llm, "ask", return_value=(checked(f1=[]), USAGE)):
+            for name, _ in drafts.make_drafts_stream(req):
+                if name == "draft.delta":
+                    received.set()
+        self.assertEqual(waited, [True])
 
     def test_재작성_스트림이_실패하면_앞의_초안을_안전하게_돌려준다(self):
         body = dict(notice=NOTICE, fields=[field("f1")], answers=[dict(fieldId="f1", question="이유는?", answer="월세")], asked=True)

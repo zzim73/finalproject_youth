@@ -32,4 +32,19 @@ window.addEventListener('focus', async () => {
   press('open');
 });
 
+// 비서에서 프로필을 고쳤으면 채팅의 이름과 나이도 다시 읽게 알린다
+const panel = root.getElementById('panel');
+new MutationObserver(() => { if (panel.hidden) window.dispatchEvent(new Event('secretaryclose')); }).observe(panel, { attributeFilter: ['hidden'] });
+
 export const openSecretary = () => press('open');
+
+// 비서의 내 정보(+ 버튼의 '프로필 고치기')까지 바로 연다. 프로필이 없는 회원에게는 비서가 스스로 묻기 시작하므로 그대로 둔다
+const READY_TRIES = 20, READY_MS = 250;
+export async function openProfile() {
+  press('open');
+  const more = root.getElementById('more');
+  for (let i = 0; more.hidden && i < READY_TRIES; i++) await new Promise((next) => setTimeout(next, READY_MS));
+  if (more.hidden || more.disabled || panel.hidden || root.querySelector('form').inert) return;
+  press('more');
+  [...root.getElementById('menu').children].find((b) => b.textContent === '프로필 고치기')?.click();
+}

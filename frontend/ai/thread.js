@@ -1,7 +1,7 @@
 // 문서 작성 스레드 화면. 나중에 채팅 옆 패널로 옮기기 쉽게 #thread 안에만 그린다
 // shortcut: 내 컴퓨터의 Spring 주소, 배포하면 바꿈
 const SPRING = 'http://localhost:8080';
-// shortcut: 챗봇과 비서가 공고를 넘겨주기 전까지 쓰는 임시 버튼. 내 컴퓨터 DB의 가상 공고(docs/local_seed.sql)
+// 시험할 때만 쓰는 버튼. 주소에 ?test=1을 붙여야 보인다(thread.html?test=1). 내 컴퓨터 DB의 가상 공고(docs/local_seed.sql)
 const TEST_ITEMS = [
   ['housing_rent:test-iksan-1', 'HOUSING', '익산 행복주택 1단지'],
   ['housing_rent:test-iksan-2', 'HOUSING', '익산 행복주택 2단지 (1단지와 같은 공고)'],
@@ -145,8 +145,10 @@ function showList() {
   root.replaceChildren(
     el('div', { className: 'hero' }, el('img', { src: 'assets/ai.gif', alt: '' }), el('h1', {}, '어떤 ', el('em', {}, '신청서'), '를 준비할까요?'),
       el('p', {}, '낼 서류를 정리하고, 채울 내용을 함께 써 드릴게요.')),
-    error, el('section', { className: 'mydocs' }, el('h2', {}, '내 문서'), docList(explain)),
-    el('h2', {}, '시험용 공고'), el('div', { className: 'opens' }, ...TEST_ITEMS.map(openCard)));
+    error, el('section', { className: 'mydocs' }, el('h2', {}, '내 문서'), docList(explain)));
+  if (new URLSearchParams(location.search).get('test') === '1') {
+    root.append(el('h2', {}, '시험용 공고'), el('div', { className: 'opens' }, ...TEST_ITEMS.map(openCard)));
+  }
 }
 
 // 올리기 전에 거를 것. 문제가 없으면 빈 글자
@@ -1421,7 +1423,7 @@ function receiveArea(form) {
       }
       b.disabled = false;
     });
-    if (f.replaced.length) info.append(el('p', { className: 'warn' }, `안내 글을 지우고 초안을 넣은 칸이 있으니 원본과 비교해 주세요: ${[...new Set(f.replaced)].join(', ')}`));
+    if (f.replaced.length) info.append(el('p', { className: 'warn' }, `안내나 예시 글을 지우고 내 내용을 넣은 칸이 있으니 원본과 비교해 주세요: ${[...new Set(f.replaced)].join(', ')}`));
     return el('div', { className: 'receive' }, info, b);
   }
   function paint(list) {

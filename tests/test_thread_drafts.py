@@ -176,6 +176,24 @@ class DraftsTest(unittest.TestCase):
         self.assertEqual((self.ask.call_count, out["sections"][0]["text"]), (4, "나"))
         self.assertEqual([c["passed"] for c in out["review"]], [False, True, True])
 
+    def test_문제_있는_칸만_다시_쓰고_나머지는_그대로_둔다(self):
+        both = dict(asked=True, fields=[field("f1"), field("f2", label="계획")],
+                    answers=[dict(fieldId=i, question="무엇?", answer=a) for i, a in (("f1", "월세"), ("f2", "저축"))])
+        first = [text(f1="처음 사유", f2="처음 계획"), checked(f1=[], f2=["처음"], more=["가"])]
+        # 쓰라고 하지 않은 칸을 AI가 적어 보내도 글과 검토 결과가 바뀌지 않는다
+        out = self.draft(first + [text(f1="바뀐 사유", f2="고친 계획"), checked(f1=["엉뚱함"], f2=[], more=["나"])], **both)
+        self.assertEqual([s["text"] for s in out["sections"]], ["처음 사유", "고친 계획"])
+        self.assertTrue(all(c["passed"] for c in out["review"] if c["criterion"] != drafts.MORE))
+        self.assertEqual({c["fieldId"]: c["details"] for c in out["review"] if c["criterion"] == drafts.MORE}, {"f1": ["가"], "f2": ["나"]})
+        for call in self.ask.call_args_list[2:]:
+            self.assertNotIn("- f1:", call.args[1])  # 쓸 칸에는 없고
+            self.assertIn("다른 칸의 글:\n[f1] 신청 사유: 처음 사유", call.args[1])  # 참고로만 넘긴다
+            self.assertIn("- f2:", call.args[1])
+        out = self.draft(first + [text(), checked(f2=["처음"])], **both)  # 다시 쓸 칸을 빠뜨리면 앞의 글이 남는다
+        self.assertEqual([s["text"] for s in out["sections"]], ["처음 사유", "처음 계획"])
+        out = self.draft(first + [text(f2="고친 계획"), llm.LlmError("x")], **both)
+        self.assertEqual([s["text"] for s in out["sections"]], ["처음 사유", "처음 계획"])
+
     def test_다시_쓰다가_실패하면_앞의_초안을_준다(self):
         first = [text(f1="가"), checked(f1=["가"])]
         for rest in ([llm.LlmError("x")], [text(f1="나"), llm.LlmError("x")]):

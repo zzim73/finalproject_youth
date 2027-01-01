@@ -77,10 +77,10 @@ final class HwpxFiller {
             }
         }
         ZipEntry head = files.keySet().stream().filter(e -> e.getName().equals("Contents/header.xml")).findFirst().orElse(null);
-        Styles styles = head != null && writes.stream().anyMatch(w -> w.was != null) ? new Styles(parse(files.get(head))) : null;
+        Styles styles = head != null ? new Styles(parse(files.get(head))) : null;
         for (var file : files.entrySet()) {
             List<Write> here = writes.stream().filter(w -> file.getKey().getName().equals("Contents/section" + w.section + ".xml")).toList();
-            if (!here.isEmpty()) file.setValue(section(file.getValue(), here, styles, done));
+            if (!here.isEmpty() || styles != null && file.getKey().getName().matches("Contents/section\\d+\\.xml")) file.setValue(section(file.getValue(), here, styles, done));
         }
         if (styles != null && !styles.made.isEmpty()) files.put(head, bytes(styles.doc));
 
@@ -95,7 +95,7 @@ final class HwpxFiller {
         return new Filled(out.toByteArray(), done);
     }
 
-    /** 글자 모양 목록. 안내 글은 파란색이나 회색 기울임이라, 그대로 쓰면 초안도 같은 색이 된다 */
+    /** 글자 모양과 문단 모양 목록. 안내 글은 파란색이나 회색 기울임이라, 그대로 쓰면 초안도 같은 색이 된다 */
     private static final class Styles {
         final Document doc;
         final Map<String, String> made = new HashMap<>();
@@ -126,6 +126,36 @@ final class HwpxFiller {
             if (box.hasAttribute("itemCnt")) box.setAttribute("itemCnt", String.valueOf(children(box, "charPr").size()));
             made.put(id, String.valueOf(last + 1));
             return made.get(id);
+        }
+
+        /** 줄 간격이 글자보다 좁게 고정된 문단 모양이면 간격만 넓힌 모양을 목록에 더하고 그 번호를 준다. 그대로 쓰면 여러 줄이 겹친다 */
+        String loose(String id, String letter) {
+            if (made.containsKey("p" + id)) return made.get("p" + id);
+            Element from = find("paraPr", id), c = find("charPr", letter);
+            if (from == null || c == null || !(from.getElementsByTagNameNS("*", "lineSpacing").item(0) instanceof Element gap)) return id;
+            if (!"FIXED".equals(gap.getAttribute("type")) || number(gap, "value") >= number(c, "height")) return id;
+            Element box = (Element) from.getParentNode(), copy = (Element) from.cloneNode(true);
+            int last = children(box, "paraPr").stream().mapToInt(x -> number(x, "id")).max().orElse(0);
+            NodeList gaps = copy.getElementsByTagNameNS("*", "lineSpacing"); // 한글 버전에 따라 골라 읽는 값이 둘 들어 있다
+            for (int i = 0; i < gaps.getLength(); i++) {
+                ((Element) gaps.item(i)).setAttribute("type", "PERCENT");
+                ((Element) gaps.item(i)).setAttribute("value", "160"); // 한글의 기본 줄 간격
+            }
+            copy.setAttribute("id", String.valueOf(last + 1));
+            box.appendChild(copy);
+            if (box.hasAttribute("itemCnt")) box.setAttribute("itemCnt", String.valueOf(children(box, "paraPr").size()));
+            made.put("p" + id, String.valueOf(last + 1));
+            return made.get("p" + id);
+        }
+
+        private Element find(String name, String id) {
+            NodeList found = doc.getElementsByTagNameNS("*", name);
+            for (int i = 0; i < found.getLength(); i++) if (found.item(i) instanceof Element e && e.getAttribute("id").equals(id)) return e;
+            return null;
+        }
+
+        private static int number(Element e, String name) {
+            return e.getAttribute(name).matches("\\d{1,9}") ? Integer.parseInt(e.getAttribute(name)) : 0;
         }
     }
 
@@ -181,10 +211,27 @@ final class HwpxFiller {
             if (value.isEmpty()) return;
             boolean ok = w.was != null ? guide(p, w.was, value, styles) : w.start == null ? cell(p, value) : gap(p, w.start, w.end, value.replaceAll("\\s*\\n\\s*", " "));
             if (!ok) return;
+            if (w.start == null && styles != null && p.hasAttribute("paraPrIDRef"))
+                p.setAttribute("paraPrIDRef", styles.loose(p.getAttribute("paraPrIDRef"), children(p, "run").getFirst().getAttribute("charPrIDRef")));
             children(p, "linesegarray").forEach(p::removeChild); // 줄 배치를 지우면 한글이 열 때 다시 계산한다
             done.add(w);
         });
-        return bytes(doc);
+        boolean loosened = false;
+        if (styles != null) for (Element p : paragraphs) loosened |= loosen(p, styles);
+        return loosened || writes.stream().anyMatch(done::contains) ? bytes(doc) : xml;
+    }
+
+    /** 우리가 쓰지 않은 문단도 줄 간격이 글자보다 좁게 고정된 채 두 줄이 넘으면 넓힌다. 한글이 줄을 다시 놓을 때 양식의 안내 글끼리 겹친다 */
+    private static boolean loosen(Element p, Styles styles) {
+        List<Element> lines = children(p, "linesegarray");
+        if (lines.stream().mapToInt(x -> children(x, "lineseg").size()).sum() < 2) return false;
+        Element run = children(p, "run").stream().filter(r -> children(r, "t").stream().anyMatch(t -> !blank(t.getTextContent()))).findFirst().orElse(null);
+        if (run == null) return false;
+        String id = p.getAttribute("paraPrIDRef"), loose = styles.loose(id, run.getAttribute("charPrIDRef"));
+        if (loose.equals(id)) return false;
+        p.setAttribute("paraPrIDRef", loose);
+        lines.forEach(p::removeChild);
+        return true;
     }
 
     /** 안내 글이 든 표 칸. 원래 글이 그대로일 때만 모두 지우고 쓴다. 남는 빈 문단도 지워서 아래에 빈 줄이 생기지 않게 한다 */

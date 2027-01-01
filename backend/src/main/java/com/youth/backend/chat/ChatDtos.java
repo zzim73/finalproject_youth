@@ -13,6 +13,9 @@ import java.util.List;
 
 /** 채팅에서 주고받는 상자들. 답은 상자에 담지 않고 Python이 준 그대로 넘긴다 (모양은 app/routes/chat.py) */
 class ChatDtos {
+    /** 화면이 질문마다 만드는 이름. 연결이 끊기면 이 이름으로 답을 다시 찾는다 */
+    static final String ANSWER_ID = "[0-9a-f]{32}";
+
     /** 말 한 마디 */
     record Message(@NotNull(message = "누가 한 말인지 없어요.") @Pattern(regexp = "user|assistant", message = "누가 한 말인지 맞지 않아요.") String role,
                    @NotNull(message = "할 말을 적어 주세요.") String content) {
@@ -25,22 +28,23 @@ class ChatDtos {
 
     /** 화면 → Spring. 마지막 말이 이번 질문. profile은 '다른 조건으로 확인하기'로 바꾼 프로필이고, 없으면 저장된 내 프로필로 답한다 */
     record ChatRequest(@NotEmpty(message = "할 말을 적어 주세요.") @Size(max = 20, message = "최근 20개까지 보낼 수 있어요.") List<@NotNull(message = "할 말을 적어 주세요.") @Valid Message> messages,
-                       @Valid ProfileDto profile, @Valid Household household) {
+                       @Valid ProfileDto profile, @Valid Household household,
+                       @Pattern(regexp = ANSWER_ID, message = "질문의 이름이 맞지 않아요.") String id) {
     }
 
     /** 첫 화면에 보여 줄 질문 하나 */
     record Starter(String label, String question) {
     }
 
-    /** 첫 화면. questions가 비었거나 셋보다 적으면 화면이 나이대 질문으로 채운다. thirties는 30대 질문을 먼저 보여 줄지, 생일을 모르면 false */
-    record StartersResponse(List<Starter> questions, boolean thirties) {
+    /** 첫 화면. questions가 셋보다 적으면 화면이 누구에게나 맞는 질문으로 채운다 */
+    record StartersResponse(List<Starter> questions) {
     }
 
     /** Spring → Python의 검색. 검색에는 말만 있으면 되어 내 정보는 보내지 않는다 */
-    record SearchRequest(List<Message> messages) {
+    record SearchRequest(List<Message> messages, String id) {
     }
 
     /** Spring → Python의 답변. hits와 ask는 검색이 준 것을 그대로 돌려준다. 이름·이메일은 답하는 데 필요 없어서 안 보낸다 */
-    record AnswerRequest(List<Message> messages, ProfileDto profile, Household household, JsonNode hits, List<Eligibility> verdicts, JsonNode ask) {
+    record AnswerRequest(List<Message> messages, ProfileDto profile, Household household, JsonNode hits, List<Eligibility> verdicts, JsonNode ask, String id) {
     }
 }
